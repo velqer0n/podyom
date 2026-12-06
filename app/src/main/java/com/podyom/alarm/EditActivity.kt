@@ -188,15 +188,7 @@ class EditActivity : Activity() {
 
         // Звук
         val snd = section(col, "Звук")
-        row(snd, "sound", "Мелодия") {
-            choose("Мелодия", arrayOf("Мелодия будильника по умолчанию", "Системные мелодии…", "Свой аудиофайл…"), -1) {
-                when (it) {
-                    0 -> { a.sound = null; a.soundName = "" }
-                    1 -> pickRingtone()
-                    2 -> pickFile()
-                }
-            }
-        }
+        row(snd, "sound", "Мелодия") { chooseSound() }
         val volRow = horizontal().apply { setPadding(dp(12), dp(10), dp(16), dp(12)) }
         playBtn = text("▶", 16f, C.TEXT).apply {
             gravity = Gravity.CENTER
@@ -447,6 +439,54 @@ class EditActivity : Activity() {
 
     /* ---------- мелодия ---------- */
 
+    /** Выбор мелодии: стандартная, системные, новый файл и «Мои мелодии» — всё, что выбирали раньше. */
+    private fun chooseSound() {
+        val saved = Store.sounds(this)
+        val items = mutableListOf("Мелодия по умолчанию", "Системные мелодии…", "Добавить аудиофайл…")
+        saved.forEach { (u, n) -> items += (if (u == a.sound) "✓  " else "♪  ") + n }
+        if (saved.isNotEmpty()) items += "Убрать из «Моих мелодий»…"
+        AlertDialog.Builder(this)
+            .setTitle(if (saved.isEmpty()) "Мелодия" else "Мелодия · мои мелодии ниже")
+            .setItems(items.toTypedArray()) { _, w ->
+                when {
+                    w == 0 -> { a.sound = null; a.soundName = "" }
+                    w == 1 -> pickRingtone()
+                    w == 2 -> pickFile()
+                    w - 3 < saved.size -> {
+                        val (u, n) = saved[w - 3]
+                        a.sound = u
+                        a.soundName = n
+                        Store.addSound(this, u, n)
+                    }
+                    else -> removeSounds(saved)
+                }
+                stopPreview()
+                updateRows()
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
+    }
+
+    private fun removeSounds(saved: List<Pair<String, String>>) {
+        val checked = BooleanArray(saved.size)
+        AlertDialog.Builder(this)
+            .setTitle("Убрать из «Моих мелодий»")
+            .setMultiChoiceItems(saved.map { it.second }.toTypedArray(), checked) { _, i, on -> checked[i] = on }
+            .setPositiveButton("Убрать") { _, _ ->
+                val used = Store.all(this).mapNotNull { it.sound }.toSet() + listOfNotNull(a.sound)
+                val keep = saved.filterIndexed { i, _ -> !checked[i] }
+                saved.filterIndexed { i, _ -> checked[i] }.forEach { (u, _) ->
+                    if (u !in used) runCatching {
+                        contentResolver.releasePersistableUriPermission(Uri.parse(u), Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                }
+                Store.saveSounds(this, keep)
+                toast("Готово")
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
+    }
+
     private fun pickRingtone() {
         val i = Intent(RingtoneManager.ACTION_RINGTONE_PICKER)
             .putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALARM or RingtoneManager.TYPE_RINGTONE)
@@ -484,6 +524,7 @@ class EditActivity : Activity() {
                 } else {
                     a.sound = u.toString()
                     a.soundName = runCatching { RingtoneManager.getRingtone(this, u).getTitle(this) }.getOrNull() ?: "Мелодия"
+                    Store.addSound(this, a.sound!!, a.soundName)
                 }
             }
             RQ_FILE -> {
@@ -491,6 +532,7 @@ class EditActivity : Activity() {
                 runCatching { contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
                 a.sound = u.toString()
                 a.soundName = displayName(u) ?: "Свой файл"
+                Store.addSound(this, a.sound!!, a.soundName)
             }
         }
         stopPreview()

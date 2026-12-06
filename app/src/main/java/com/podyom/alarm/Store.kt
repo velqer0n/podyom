@@ -73,6 +73,43 @@ object Store {
         p(c).edit().putInt("checkId", -1).putInt("checkStage", 0).putLong("checkAt", 0L).commit()
     }
 
+    /** Мои мелодии: всё, что когда-либо выбирали (ссылка + название), новые сверху. */
+    fun sounds(c: Context): MutableList<Pair<String, String>> {
+        val raw = p(c).getString("sounds", null)
+        val out = mutableListOf<Pair<String, String>>()
+        if (raw == null) {
+            // Первый запуск функции: собрать мелодии из уже созданных будильников.
+            for (a in all(c)) {
+                val u = a.sound ?: continue
+                if (out.none { it.first == u }) out += u to a.soundName.ifBlank { "Мелодия" }
+            }
+            saveSounds(c, out)
+            return out
+        }
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                out += o.getString("u") to o.optString("n", "Мелодия")
+            }
+        } catch (_: Exception) {
+        }
+        return out
+    }
+
+    fun saveSounds(c: Context, list: List<Pair<String, String>>) {
+        val arr = JSONArray()
+        list.forEach { arr.put(org.json.JSONObject().put("u", it.first).put("n", it.second)) }
+        p(c).edit().putString("sounds", arr.toString()).commit()
+    }
+
+    fun addSound(c: Context, uri: String, name: String) {
+        val l = sounds(c)
+        l.removeAll { it.first == uri }
+        l.add(0, uri to name)
+        saveSounds(c, l.take(40))
+    }
+
     fun flag(c: Context, key: String) = p(c).getBoolean(key, false)
     fun setFlag(c: Context, key: String, v: Boolean = true) {
         p(c).edit().putBoolean(key, v).apply()
