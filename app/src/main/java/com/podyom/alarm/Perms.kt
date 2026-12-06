@@ -54,8 +54,8 @@ object Perms {
                 "Экономия батареи может мешать",
                 "Разрешите работу без ограничений, чтобы телефон не «усыпил» будильник.", false, "battery"
             ) { act ->
-                @Suppress("BatteryLife")
-                open(act, Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$pkg")))
+                act.toast("Найдите «Подъём» в списке и выберите «Не оптимизировать»")
+                open(act, Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
             }
         }
         return out
