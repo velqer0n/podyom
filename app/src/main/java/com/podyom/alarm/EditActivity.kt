@@ -246,7 +246,7 @@ class EditActivity : Activity() {
 
         // Прочее
         val other = section(col, "Прочее")
-        switchRow(other, "Напоминание за час", "Уведомление с кнопкой «Выключить заранее»", a.preNotify) {
+        switchRow(other, "Напоминание за час", "Отсчёт в шторке и кнопка «Выключить заранее»", a.preNotify) {
             a.preNotify = it
         }
 

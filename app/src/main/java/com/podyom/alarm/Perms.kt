@@ -52,13 +52,32 @@ object Perms {
         if (!pm.isIgnoringBatteryOptimizations(pkg) && !Store.flag(a, "hideBattery")) {
             out += Issue(
                 "Экономия батареи может мешать",
-                "Сведения о приложении → Батарея → «Без ограничений», чтобы телефон не «усыпил» будильник.", false, "battery"
+                "Выберите «Без ограничений», чтобы телефон не «усыпил» будильник.", false, "battery"
             ) { act ->
-                act.toast("Откройте «Батарея» и выберите «Без ограничений»")
-                open(act, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg")))
+                openBattery(act)
             }
         }
         return out
+    }
+
+    /** Сразу на страницу батареи приложения, если телефон это умеет; иначе — шаг за шагом. */
+    private fun openBattery(act: Activity) {
+        val pkg = act.packageName
+        val direct = listOf(
+            Intent("android.settings.VIEW_ADVANCED_POWER_USAGE_DETAIL").setData(Uri.parse("package:$pkg")),
+            Intent().setClassName("com.android.settings", "com.android.settings.fuelgauge.AdvancedPowerUsageDetailActivity")
+                .setData(Uri.parse("package:$pkg"))
+        )
+        for (i in direct) {
+            try {
+                act.startActivity(i)
+                act.toast("Выберите «Без ограничений»")
+                return
+            } catch (_: Exception) {
+            }
+        }
+        act.toast("Нажмите «Батарея» → «Без ограничений»")
+        open(act, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg")))
     }
 
     private fun open(act: Activity, i: Intent) {

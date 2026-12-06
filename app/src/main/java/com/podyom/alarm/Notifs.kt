@@ -7,11 +7,9 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Icon
 
-/** Уведомление «Следующий будильник» в шторке с обратным отсчётом. */
+/** За час до будильника — уведомление в шторке с обратным отсчётом и кнопкой «Выключить заранее». */
 object Notifs {
     private const val HOUR = 3_600_000L
-
-    fun barEnabled(c: Context) = !Store.flag(c, "hideBar")
 
     /**
      * @param alert true — громкое напоминание за час (звук уведомления),
@@ -27,20 +25,19 @@ object Notifs {
         }
         val a = Store.get(c, u.id)
         val within = u.at - now <= HOUR
-        val wantPre = a != null && a.preNotify && within
-        val persistent = barEnabled(c)
-        if (!persistent && !wantPre) {
+        val wanted = a != null && within && (u.snooze || a.preNotify)
+        if (!wanted) {
             nm.cancel(App.N_PRE)
             return
         }
-        val loud = alert && wantPre
+        val loud = alert
 
         val title = buildString {
             append(if (u.snooze) "Отложенный будильник в " else "Будильник в ")
             append(Fmt.hm(u.at))
             if (a != null && a.label.isNotBlank() && !a.quick) append(" · ").append(a.label)
         }
-        val text = if (within) "Уже проснулись? Можно выключить заранее." else Fmt.whenAt(u.at)
+        val text = if (u.snooze) "Можно отменить" else "Уже проснулись? Можно выключить заранее."
 
         val open = PendingIntent.getActivity(
             c, 4, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
@@ -51,11 +48,7 @@ object Notifs {
                 .putExtra("id", u.id).putExtra("at", u.at).putExtra("snooze", u.snooze),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val skipTitle = when {
-            u.snooze -> "Отменить"
-            within -> "Выключить заранее"
-            else -> "Пропустить"
-        }
+        val skipTitle = if (u.snooze) "Отменить" else "Выключить заранее"
         val n = Notification.Builder(c, if (loud) App.CH_PRE else App.CH_NEXT)
             .setSmallIcon(R.drawable.ic_stat)
             .setContentTitle(title)
@@ -65,7 +58,7 @@ object Notifs {
             .setShowWhen(true)
             .setUsesChronometer(true)
             .setChronometerCountDown(true)
-            .setOngoing(persistent && !loud)
+            .setOngoing(true)
             .setOnlyAlertOnce(!loud)
             .setCategory(Notification.CATEGORY_REMINDER)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
