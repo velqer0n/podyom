@@ -11,6 +11,9 @@ class AlarmReceiver : BroadcastReceiver() {
         when (i.action) {
             Scheduler.ACTION_FIRE -> fire(c, i)
             Scheduler.ACTION_PRE -> Notifs.next(c, true)
+            WakeCheck.ACTION_ASK -> WakeCheck.ask(c)
+            WakeCheck.ACTION_TIMEOUT -> WakeCheck.timeout(c)
+            WakeCheck.ACTION_OK -> WakeCheck.confirm(c)
             Scheduler.ACTION_SKIP -> {
                 c.getSystemService(NotificationManager::class.java).cancel(App.N_PRE)
                 val id = i.getIntExtra("id", -1)
@@ -62,7 +65,10 @@ class BootReceiver : BroadcastReceiver() {
             Intent.ACTION_LOCKED_BOOT_COMPLETED,
             Intent.ACTION_MY_PACKAGE_REPLACED,
             Intent.ACTION_TIME_CHANGED,
-            Intent.ACTION_TIMEZONE_CHANGED -> Scheduler.reschedule(c)
+            Intent.ACTION_TIMEZONE_CHANGED -> {
+                Scheduler.reschedule(c)
+                WakeCheck.arm(c)
+            }
         }
     }
 }

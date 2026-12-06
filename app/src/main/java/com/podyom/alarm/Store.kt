@@ -61,6 +61,18 @@ object Store {
         p(c).edit().putLong("snoozeAt", 0L).commit()
     }
 
+    fun checkId(c: Context) = p(c).getInt("checkId", -1)
+    fun checkStage(c: Context) = p(c).getInt("checkStage", 0)
+    fun checkAt(c: Context) = p(c).getLong("checkAt", 0L)
+
+    fun setCheck(c: Context, id: Int, stage: Int, at: Long) {
+        p(c).edit().putInt("checkId", id).putInt("checkStage", stage).putLong("checkAt", at).commit()
+    }
+
+    fun clearCheck(c: Context) {
+        p(c).edit().putInt("checkId", -1).putInt("checkStage", 0).putLong("checkAt", 0L).commit()
+    }
+
     fun flag(c: Context, key: String) = p(c).getBoolean(key, false)
     fun setFlag(c: Context, key: String, v: Boolean = true) {
         p(c).edit().putBoolean(key, v).apply()

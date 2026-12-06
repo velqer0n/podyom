@@ -24,6 +24,8 @@ class Alarm(var id: Int = -1) {
     /** 0 — тише на минуту, 1 — отложить, 2 — как обычно. */
     var volumeKeys = 0
     var preNotify = true
+    /** Через сколько минут спросить «Вы проснулись?». 0 — не спрашивать. */
+    var wakeCheck = 5
     var skipUntil = 0L
     /** Быстрый будильник «подремать»: звонит один раз в [at] и удаляется. */
     var quick = false
@@ -36,7 +38,7 @@ class Alarm(var id: Int = -1) {
         put("volume", volume); put("vibrate", vibrate); put("rampSec", rampSec)
         put("snoozeMin", snoozeMin); put("snoozeMax", snoozeMax)
         put("mission", mission); put("missionLevel", missionLevel); put("missionCount", missionCount)
-        put("volumeKeys", volumeKeys); put("preNotify", preNotify); put("skipUntil", skipUntil)
+        put("volumeKeys", volumeKeys); put("preNotify", preNotify); put("wakeCheck", wakeCheck); put("skipUntil", skipUntil)
         put("quick", quick); put("at", at)
     }
 
@@ -64,6 +66,7 @@ class Alarm(var id: Int = -1) {
             missionCount = o.optInt("missionCount", 3).coerceIn(1, 10)
             volumeKeys = o.optInt("volumeKeys", 0).coerceIn(0, 2)
             preNotify = o.optBoolean("preNotify", true)
+            wakeCheck = o.optInt("wakeCheck", 0).coerceIn(0, 30)
             skipUntil = o.optLong("skipUntil", 0L)
             quick = o.optBoolean("quick", false)
             at = o.optLong("at", 0L)

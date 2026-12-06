@@ -23,13 +23,20 @@ class App : Application() {
             description = "Тихое уведомление в шторке с отсчётом до будильника"
             setShowBadge(false)
         }
-        nm.createNotificationChannels(listOf(ring, pre, next))
+        val check = NotificationChannel(CH_CHECK, "Проверка «Вы проснулись?»", NotificationManager.IMPORTANCE_HIGH).apply {
+            description = "Вопрос после будильника. Без ответа будильник зазвонит снова"
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            enableVibration(true)
+        }
+        nm.createNotificationChannels(listOf(ring, pre, next, check))
     }
 
     companion object {
         const val CH_RING = "ring"
         const val CH_PRE = "pre"
         const val CH_NEXT = "next"
+        const val CH_CHECK = "check"
+        const val N_CHECK = 3
         const val N_RING = 1
         const val N_PRE = 2
     }

@@ -136,6 +136,21 @@ class MainActivity : Activity() {
 
     private fun refreshWarnings() {
         warnBox.removeAllViews()
+        if (WakeCheck.pending(this)) {
+            val box = vertical().apply {
+                setPadding(dp(16), dp(14), dp(16), dp(14))
+                background = rr(C.SOFT_BG, dpf(16))
+            }
+            box.add(text("Вы проснулись?", 17f, C.TEXT, true))
+            val asked = Store.checkStage(this) == 2
+            box.add(text(
+                if (asked) "Подтвердите, иначе будильник зазвонит снова"
+                else "Скоро спрошу. Если уже встали — подтвердите сейчас",
+                13f, C.DIM
+            ), top = dp(4))
+            box.add(button("Да, я встал") { WakeCheck.confirm(this); refresh() }, top = dp(10))
+            warnBox.add(box, top = dp(12))
+        }
         for (iss in Perms.issues(this)) {
             val box = vertical().apply {
                 setPadding(dp(16), dp(14), dp(16), dp(12))

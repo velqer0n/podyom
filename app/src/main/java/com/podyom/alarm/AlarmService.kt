@@ -335,6 +335,10 @@ class AlarmService : Service() {
             if (Store.snoozeId(this) == a.id) Store.clearSnooze(this)
             if (a.quick) Store.delete(this, a.id)
             Scheduler.reschedule(this)
+            if (!a.quick && a.wakeCheck > 0) {
+                WakeCheck.schedule(this, a.id, a.wakeCheck)
+                toast("Через ${a.wakeCheck} мин спрошу, проснулись ли вы")
+            }
         }
         shutdown()
     }

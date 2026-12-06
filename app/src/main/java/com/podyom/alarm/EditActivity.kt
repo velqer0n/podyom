@@ -170,6 +170,21 @@ class EditActivity : Activity() {
             choose("Сколько заданий решить", COUNTS, a.missionCount - 1) { a.missionCount = it + 1 }
         }
         row(off, "try", "Попробовать миссию") { tryMission() }
+        row(off, "wake", "Проверка «Я проснулся»") {
+            AlertDialog.Builder(this)
+                .setTitle("Проверка «Я проснулся»")
+                .setMessage(
+                    "После выключения придёт уведомление «Вы проснулись?». " +
+                        "Если за 90 секунд не нажать «Я встал», будильник зазвонит снова."
+                )
+                .setPositiveButton("Выбрать") { _, _ ->
+                    choose("Когда спросить", WakeCheck.NAMES, WakeCheck.OPTIONS.indexOf(a.wakeCheck)) {
+                        a.wakeCheck = WakeCheck.OPTIONS[it]
+                    }
+                }
+                .setNegativeButton("Отмена", null)
+                .show()
+        }
 
         // Звук
         val snd = section(col, "Звук")
@@ -402,6 +417,7 @@ class EditActivity : Activity() {
         rowViews["count"]?.visibility = if (a.mission == 0 || a.mission == 4) View.GONE else View.VISIBLE
         rowViews["try"]?.visibility = if (a.mission == 0) View.GONE else View.VISIBLE
         values["try"]?.text = ""
+        values["wake"]?.text = WakeCheck.NAMES.getOrElse(WakeCheck.OPTIONS.indexOf(a.wakeCheck)) { "${a.wakeCheck} мин" }
         values["sound"]?.text = a.soundName.ifBlank { "По умолчанию" }
         values["ramp"]?.text = RAMP_NAMES.getOrElse(RAMP.indexOf(a.rampSec)) { "${a.rampSec} с" }
         values["keys"]?.text = KEYS_SHORT[a.volumeKeys]
