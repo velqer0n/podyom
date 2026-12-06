@@ -1,0 +1,492 @@
+package com.podyom.alarm
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.media.AudioAttributes
+import android.media.MediaPlayer
+import android.media.RingtoneManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.OpenableColumns
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
+import android.view.Gravity
+import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.NumberPicker
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.Switch
+import android.widget.TextView
+import org.json.JSONObject
+import java.util.Locale
+
+class EditActivity : Activity() {
+
+    private lateinit var a: Alarm
+    private var isNew = false
+    private lateinit var untilText: TextView
+    private val dayViews = arrayOfNulls<TextView>(7)
+    private lateinit var everyDay: CheckBox
+    private var updatingDays = false
+    private val values = mutableMapOf<String, TextView>()
+    private val rowViews = mutableMapOf<String, View>()
+    private var player: MediaPlayer? = null
+    private var playBtn: TextView? = null
+    private lateinit var volText: TextView
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val id = intent.getIntExtra("id", -1)
+        a = savedInstanceState?.getString("state")?.let { Alarm.fromJson(JSONObject(it)) }
+            ?: Store.get(this, id)
+            ?: Alarm(-1)
+        isNew = a.id < 0
+        if (a.quick) {
+            a.quick = false
+            a.days = 0
+            if (a.label == "Подремать") a.label = ""
+        }
+        build()
+        updateDays()
+        updateRows()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("state", a.toJson().toString())
+    }
+
+    override fun onPause() {
+        super.onPause()
+        stopPreview()
+    }
+
+    private fun build() {
+        val root = FrameLayout(this).apply { setBackgroundColor(C.BG) }
+        val scroll = ScrollView(this)
+        val col = vertical().apply { setPadding(dp(16), dp(6), dp(16), dp(110)) }
+
+        val top = horizontal()
+        top.add(text("✕", 22f, C.DIM).apply {
+            setPadding(dp(8), dp(10), dp(16), dp(10))
+            setOnClickListener { finish() }
+        }, WRAP, WRAP)
+        top.add(text(if (isNew) "Новый будильник" else "Будильник", 18f, C.TEXT, true), 0, WRAP, 1f)
+        col.add(top)
+
+        // Время
+        val timeCard = vertical().apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(8), dp(8), dp(8), dp(14))
+            background = rr(C.CARD, dpf(20))
+        }
+        val pickers = horizontal().apply { gravity = Gravity.CENTER }
+        pickers.add(picker(23, a.hour) { a.hour = it; updateUntil() }, WRAP, WRAP)
+        pickers.add(text(":", 40f, C.TEXT).apply { setPadding(dp(14), 0, dp(14), dp(6)) }, WRAP, WRAP)
+        pickers.add(picker(59, a.minute) { a.minute = it; updateUntil() }, WRAP, WRAP)
+        timeCard.add(pickers, WRAP, WRAP)
+        untilText = text("", 14f, C.DIM).apply { gravity = Gravity.CENTER }
+        timeCard.add(untilText, top = dp(4))
+        col.add(timeCard, top = dp(6))
+
+        // Название
+        val label = EditText(this).apply {
+            hint = "Название (необязательно)"
+            setHintTextColor(C.DIM)
+            setTextColor(C.TEXT)
+            textSize = 16f
+            setSingleLine()
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            imeOptions = EditorInfo.IME_ACTION_DONE
+            setText(a.label)
+            background = rr(C.CARD, dpf(16))
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, af: Int) {}
+                override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
+                override fun afterTextChanged(s: Editable?) { a.label = s?.toString()?.trim() ?: "" }
+            })
+        }
+        col.add(label, top = dp(12))
+
+        // Дни
+        val daysCard = vertical().apply {
+            setPadding(dp(14), dp(10), dp(14), dp(14))
+            background = rr(C.CARD, dpf(20))
+        }
+        val dHead = horizontal()
+        dHead.add(text("Повтор", 16f, C.TEXT, true), 0, WRAP, 1f)
+        everyDay = CheckBox(this).apply {
+            text = "Ежедневно"
+            setTextColor(C.TEXT)
+            buttonTintList = android.content.res.ColorStateList.valueOf(C.ACCENT)
+            setOnCheckedChangeListener { _, on ->
+                if (!updatingDays) { a.days = if (on) 127 else 0; updateDays() }
+            }
+        }
+        dHead.add(everyDay, WRAP, WRAP)
+        daysCard.add(dHead)
+        val dRow = LinearLayout(this)
+        for (i in 0..6) {
+            val t = text(Fmt.DAY_SHORT[i], 14f, C.TEXT, true).apply {
+                gravity = Gravity.CENTER
+                setOnClickListener { a.days = a.days xor (1 shl i); updateDays() }
+            }
+            dayViews[i] = t
+            dRow.add(t, 0, dp(42), 1f, start = dp(3), end = dp(3))
+        }
+        daysCard.add(dRow, top = dp(8))
+        daysCard.add(text("Если не выбрать дни — зазвонит один раз", 12f, C.DIM), top = dp(8))
+        col.add(daysCard, top = dp(12))
+
+        // Выключение
+        val off = section(col, "Как выключать")
+        row(off, "mission", "Миссия") {
+            choose("Миссия для выключения", Alarm.MISSIONS, a.mission) { a.mission = it }
+        }
+        row(off, "level", "Сложность") {
+            choose("Сложность", Alarm.LEVELS, a.missionLevel - 1) { a.missionLevel = it + 1 }
+        }
+        row(off, "count", "Сколько раз") {
+            choose("Сколько заданий решить", COUNTS, a.missionCount - 1) { a.missionCount = it + 1 }
+        }
+        row(off, "try", "Попробовать миссию") { tryMission() }
+
+        // Звук
+        val snd = section(col, "Звук")
+        row(snd, "sound", "Мелодия") {
+            choose("Мелодия", arrayOf("Мелодия будильника по умолчанию", "Системные мелодии…", "Свой аудиофайл…"), -1) {
+                when (it) {
+                    0 -> { a.sound = null; a.soundName = "" }
+                    1 -> pickRingtone()
+                    2 -> pickFile()
+                }
+            }
+        }
+        val volRow = horizontal().apply { setPadding(dp(12), dp(10), dp(16), dp(12)) }
+        playBtn = text("▶", 16f, C.TEXT).apply {
+            gravity = Gravity.CENTER
+            clickBg(C.CARD2, dpf(22))
+            setOnClickListener { togglePreview() }
+        }
+        volRow.add(playBtn!!, dp(44), dp(44))
+        val seek = SeekBar(this).apply {
+            max = 100
+            progress = a.volume
+            progressTintList = android.content.res.ColorStateList.valueOf(C.ACCENT)
+            thumbTintList = android.content.res.ColorStateList.valueOf(C.ACCENT)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
+                    a.volume = p.coerceAtLeast(5)
+                    volText.text = "${a.volume}%"
+                    player?.setVolume(a.volume / 100f, a.volume / 100f)
+                }
+                override fun onStartTrackingTouch(s: SeekBar?) {}
+                override fun onStopTrackingTouch(s: SeekBar?) {}
+            })
+        }
+        volRow.add(seek, 0, WRAP, 1f, start = dp(6))
+        volText = text("${a.volume}%", 14f, C.DIM).apply { gravity = Gravity.END }
+        volRow.add(volText, dp(48), WRAP)
+        snd.add(volRow)
+        switchRow(snd, "Вибрация", null, a.vibrate) { a.vibrate = it }
+        row(snd, "ramp", "Плавное нарастание") {
+            choose("Громкость нарастает за", RAMP_NAMES, RAMP.indexOf(a.rampSec)) { a.rampSec = RAMP[it] }
+        }
+        row(snd, "keys", "Кнопки громкости") {
+            choose("Кнопки громкости во время звонка", KEYS, a.volumeKeys) { a.volumeKeys = it }
+        }
+
+        // Отложить
+        val sn = section(col, "Отложить")
+        row(sn, "snoozeMin", "Интервал") {
+            choose("Отложить на", SNOOZE_MIN.map { "$it мин" }.toTypedArray(), SNOOZE_MIN.indexOf(a.snoozeMin)) {
+                a.snoozeMin = SNOOZE_MIN[it]
+            }
+        }
+        row(sn, "snoozeMax", "Сколько раз") {
+            choose("Сколько раз можно отложить", SNOOZE_MAX_NAMES, SNOOZE_MAX.indexOf(a.snoozeMax)) {
+                a.snoozeMax = SNOOZE_MAX[it]
+            }
+        }
+
+        // Прочее
+        val other = section(col, "Прочее")
+        switchRow(other, "Напоминание за час", "Уведомление с кнопкой «Выключить заранее»", a.preNotify) {
+            a.preNotify = it
+        }
+
+        if (!isNew) {
+            col.add(text("Удалить будильник", 16f, C.BAD, true).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, dp(16), 0, dp(16))
+                setOnClickListener { confirmDelete() }
+            }, top = dp(16))
+        }
+
+        scroll.addView(col)
+        root.addView(scroll, FrameLayout.LayoutParams(MATCH, MATCH))
+        val save = button("Сохранить") { save() }
+        root.addView(save, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM).apply {
+            setMargins(dp(16), 0, dp(16), dp(18))
+        })
+        setContentView(root)
+    }
+
+    private fun picker(max: Int, value: Int, onChange: (Int) -> Unit) = NumberPicker(this).apply {
+        minValue = 0
+        maxValue = max
+        displayedValues = Array(max + 1) { String.format(Locale.US, "%02d", it) }
+        this.value = value
+        wrapSelectorWheel = true
+        descendantFocusability = NumberPicker.FOCUS_BLOCK_DESCENDANTS
+        if (Build.VERSION.SDK_INT >= 29) {
+            textColor = C.TEXT
+            textSize = sp(34f)
+            selectionDividerHeight = dp(1)
+        }
+        setOnValueChangedListener { _, _, v -> onChange(v) }
+    }
+
+    private fun section(col: LinearLayout, title: String): LinearLayout {
+        col.add(text(title, 14f, C.DIM, true).apply { setPadding(dp(6), 0, 0, 0) }, top = dp(22), bottom = dp(8))
+        val card = vertical().apply {
+            background = rr(C.CARD, dpf(20))
+            clipToOutline = true
+        }
+        col.add(card)
+        return card
+    }
+
+    private fun row(card: LinearLayout, key: String, title: String, onClick: () -> Unit) {
+        val r = horizontal().apply {
+            setPadding(dp(16), dp(15), dp(14), dp(15))
+            rippleOnly()
+            setOnClickListener { onClick() }
+        }
+        r.add(text(title, 16f), 0, WRAP, 1f)
+        val v = text("", 15f, C.DIM).apply { gravity = Gravity.END }
+        r.add(v, WRAP, WRAP, start = dp(8))
+        r.add(text("›", 20f, C.DIM).apply { setPadding(dp(10), 0, 0, 0) }, WRAP, WRAP)
+        card.add(r)
+        values[key] = v
+        rowViews[key] = r
+    }
+
+    private fun switchRow(card: LinearLayout, title: String, sub: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
+        val r = horizontal().apply { setPadding(dp(16), dp(10), dp(12), dp(10)) }
+        val texts = vertical()
+        texts.add(text(title, 16f))
+        if (sub != null) texts.add(text(sub, 12f, C.DIM))
+        r.add(texts, 0, WRAP, 1f)
+        val sw = Switch(this).apply {
+            isChecked = checked
+            tint()
+            setOnCheckedChangeListener { _, on -> onChange(on) }
+        }
+        r.add(sw, WRAP, WRAP)
+        r.setOnClickListener { sw.toggle() }
+        r.rippleOnly()
+        card.add(r)
+    }
+
+    private fun choose(title: String, items: Array<String>, selected: Int, onPick: (Int) -> Unit) {
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setSingleChoiceItems(items, selected) { d, w ->
+                d.dismiss()
+                onPick(w)
+                updateRows()
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
+    }
+
+    private fun updateRows() {
+        values["mission"]?.text = Alarm.MISSIONS[a.mission]
+        values["level"]?.text = when (a.mission) {
+            4 -> "${Alarm.LEVELS[a.missionLevel - 1]} · ${10 + a.missionLevel * 10} раз"
+            else -> Alarm.LEVELS[a.missionLevel - 1]
+        }
+        values["count"]?.text = COUNTS[a.missionCount - 1]
+        rowViews["level"]?.visibility = if (a.mission == 0) View.GONE else View.VISIBLE
+        rowViews["count"]?.visibility = if (a.mission == 0 || a.mission == 4) View.GONE else View.VISIBLE
+        rowViews["try"]?.visibility = if (a.mission == 0) View.GONE else View.VISIBLE
+        values["try"]?.text = ""
+        values["sound"]?.text = a.soundName.ifBlank { "По умолчанию" }
+        values["ramp"]?.text = RAMP_NAMES.getOrElse(RAMP.indexOf(a.rampSec)) { "${a.rampSec} с" }
+        values["keys"]?.text = KEYS_SHORT[a.volumeKeys]
+        values["snoozeMin"]?.text = "${a.snoozeMin} мин"
+        values["snoozeMax"]?.text = SNOOZE_MAX_NAMES.getOrElse(SNOOZE_MAX.indexOf(a.snoozeMax)) { "${a.snoozeMax}" }
+    }
+
+    private fun updateDays() {
+        updatingDays = true
+        for (i in 0..6) {
+            val on = (a.days shr i) and 1 == 1
+            dayViews[i]?.apply {
+                background = rr(if (on) C.ACCENT else C.CARD2, dpf(21))
+                setTextColor(if (on) C.ON_ACCENT else C.TEXT)
+            }
+        }
+        everyDay.isChecked = a.days == 127
+        updatingDays = false
+        updateUntil()
+    }
+
+    private fun updateUntil() {
+        val tmp = Alarm.fromJson(a.toJson()).apply { enabled = true; skipUntil = 0; quick = false }
+        val now = System.currentTimeMillis()
+        untilText.text = Scheduler.next(tmp, now)?.let { "Зазвонит ${Fmt.until(it - now)} · ${Fmt.whenAt(it)}" } ?: ""
+    }
+
+    /* ---------- мелодия ---------- */
+
+    private fun pickRingtone() {
+        val i = Intent(RingtoneManager.ACTION_RINGTONE_PICKER)
+            .putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALARM or RingtoneManager.TYPE_RINGTONE)
+            .putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
+            .putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+            .putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "Мелодия будильника")
+            .putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, a.sound?.let { Uri.parse(it) })
+        try {
+            startActivityForResult(i, RQ_RINGTONE)
+        } catch (e: Exception) {
+            toast("Не удалось открыть список мелодий")
+        }
+    }
+
+    private fun pickFile() {
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("audio/*")
+        try {
+            startActivityForResult(i, RQ_FILE)
+        } catch (e: Exception) {
+            toast("Не удалось открыть файлы")
+        }
+    }
+
+    @Deprecated("Activity result API без AndroidX")
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK || data == null) return
+        when (requestCode) {
+            RQ_RINGTONE -> {
+                val u = data.getParcelableExtra<Uri>(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
+                if (u == null || RingtoneManager.isDefault(u)) {
+                    a.sound = null
+                    a.soundName = ""
+                } else {
+                    a.sound = u.toString()
+                    a.soundName = runCatching { RingtoneManager.getRingtone(this, u).getTitle(this) }.getOrNull() ?: "Мелодия"
+                }
+            }
+            RQ_FILE -> {
+                val u = data.data ?: return
+                runCatching { contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                a.sound = u.toString()
+                a.soundName = displayName(u) ?: "Свой файл"
+            }
+        }
+        stopPreview()
+        updateRows()
+    }
+
+    private fun displayName(u: Uri): String? = try {
+        contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0)?.substringBeforeLast('.') else null
+        }
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun togglePreview() {
+        if (player != null) {
+            stopPreview()
+            return
+        }
+        val uri = a.sound?.let { Uri.parse(it) } ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+        val mp = MediaPlayer()
+        try {
+            mp.setAudioAttributes(
+                AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
+            )
+            mp.setDataSource(this, uri)
+            mp.isLooping = true
+            mp.prepare()
+            mp.setVolume(a.volume / 100f, a.volume / 100f)
+            mp.start()
+            player = mp
+            playBtn?.text = "■"
+        } catch (e: Exception) {
+            mp.release()
+            toast("Не удалось воспроизвести мелодию")
+        }
+    }
+
+    private fun stopPreview() {
+        player?.let {
+            runCatching { it.stop() }
+            it.release()
+        }
+        player = null
+        playBtn?.text = "▶"
+    }
+
+    /* ---------- действия ---------- */
+
+    private fun tryMission() {
+        stopPreview()
+        AlarmService.startPreview(this, a)
+    }
+
+    private fun save() {
+        stopPreview()
+        if (a.id < 0) a.id = Store.newId(this)
+        a.enabled = true
+        a.skipUntil = 0
+        Store.put(this, a)
+        Scheduler.reschedule(this)
+        Scheduler.next(a)?.let { toast("Зазвонит ${Fmt.until(it - System.currentTimeMillis())}") }
+        finish()
+    }
+
+    private fun confirmDelete() {
+        AlertDialog.Builder(this)
+            .setMessage("Удалить этот будильник?")
+            .setPositiveButton("Удалить") { _, _ ->
+                Store.delete(this, a.id)
+                if (Store.snoozeId(this) == a.id) Store.clearSnooze(this)
+                Scheduler.reschedule(this)
+                finish()
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
+    }
+
+    companion object {
+        private const val RQ_RINGTONE = 31
+        private const val RQ_FILE = 32
+        private val COUNTS = arrayOf("1 раз", "2 раза", "3 раза", "4 раза", "5 раз")
+        private val RAMP = listOf(0, 15, 30, 60, 180, 300)
+        private val RAMP_NAMES = arrayOf("Выкл", "15 секунд", "30 секунд", "1 минута", "3 минуты", "5 минут")
+        private val KEYS = arrayOf(
+            "Тише на 1 минуту (потом плавно громче)",
+            "Отложить будильник",
+            "Как обычно — менять громкость"
+        )
+        private val KEYS_SHORT = arrayOf("Тише на минуту", "Отложить", "Как обычно")
+        private val SNOOZE_MIN = listOf(1, 3, 5, 10, 15, 20, 30)
+        private val SNOOZE_MAX = listOf(0, 1, 2, 3, 5, 10, -1)
+        private val SNOOZE_MAX_NAMES = arrayOf("Нельзя", "1 раз", "2 раза", "3 раза", "5 раз", "10 раз", "Без ограничений")
+    }
+}

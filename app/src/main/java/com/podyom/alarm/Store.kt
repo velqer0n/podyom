@@ -1,0 +1,68 @@
+package com.podyom.alarm
+
+import android.content.Context
+import android.content.SharedPreferences
+import org.json.JSONArray
+
+/**
+ * Хранилище в «защищённой устройством» области: доступно сразу после перезагрузки,
+ * ещё до разблокировки телефона, поэтому будильник переживёт ночной перезапуск.
+ */
+object Store {
+    private fun p(c: Context): SharedPreferences =
+        c.createDeviceProtectedStorageContext().getSharedPreferences("podyom", Context.MODE_PRIVATE)
+
+    fun all(c: Context): MutableList<Alarm> {
+        val arr = try { JSONArray(p(c).getString("alarms", "[]")) } catch (e: Exception) { JSONArray() }
+        val out = mutableListOf<Alarm>()
+        for (i in 0 until arr.length()) {
+            try { out += Alarm.fromJson(arr.getJSONObject(i)) } catch (_: Exception) {}
+        }
+        return out
+    }
+
+    fun saveAll(c: Context, list: List<Alarm>) {
+        val arr = JSONArray()
+        list.forEach { arr.put(it.toJson()) }
+        p(c).edit().putString("alarms", arr.toString()).commit()
+    }
+
+    fun get(c: Context, id: Int): Alarm? = all(c).find { it.id == id }
+
+    fun put(c: Context, a: Alarm) {
+        val l = all(c)
+        val i = l.indexOfFirst { it.id == a.id }
+        if (i >= 0) l[i] = a else l += a
+        saveAll(c, l)
+    }
+
+    fun delete(c: Context, id: Int) = saveAll(c, all(c).filter { it.id != id })
+
+    fun newId(c: Context): Int {
+        val maxUsed = all(c).maxOfOrNull { it.id } ?: 0
+        val n = maxOf(p(c).getInt("nextId", 1), maxUsed + 1)
+        p(c).edit().putInt("nextId", n + 1).commit()
+        return n
+    }
+
+    fun snoozeId(c: Context) = p(c).getInt("snoozeId", -1)
+    fun snoozeAt(c: Context) = p(c).getLong("snoozeAt", 0L)
+    fun snoozeCount(c: Context) = p(c).getInt("snoozeCount", 0)
+
+    fun setSnooze(c: Context, id: Int, at: Long, count: Int) {
+        p(c).edit().putInt("snoozeId", id).putLong("snoozeAt", at).putInt("snoozeCount", count).commit()
+    }
+
+    fun clearSnooze(c: Context) {
+        p(c).edit().putInt("snoozeId", -1).putLong("snoozeAt", 0L).putInt("snoozeCount", 0).commit()
+    }
+
+    fun clearSnoozeTime(c: Context) {
+        p(c).edit().putLong("snoozeAt", 0L).commit()
+    }
+
+    fun flag(c: Context, key: String) = p(c).getBoolean(key, false)
+    fun setFlag(c: Context, key: String, v: Boolean = true) {
+        p(c).edit().putBoolean(key, v).apply()
+    }
+}

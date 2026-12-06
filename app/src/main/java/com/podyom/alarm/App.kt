@@ -1,0 +1,31 @@
+package com.podyom.alarm
+
+import android.app.Application
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+
+class App : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        val nm = getSystemService(NotificationManager::class.java)
+        val ring = NotificationChannel(CH_RING, "Звонок будильника", NotificationManager.IMPORTANCE_HIGH).apply {
+            description = "Экран будильника во время звонка"
+            setSound(null, null)
+            enableVibration(false)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            setBypassDnd(true)
+        }
+        val pre = NotificationChannel(CH_PRE, "Напоминание перед будильником", NotificationManager.IMPORTANCE_DEFAULT).apply {
+            description = "За час до будильника — кнопка «Выключить заранее»"
+        }
+        nm.createNotificationChannels(listOf(ring, pre))
+    }
+
+    companion object {
+        const val CH_RING = "ring"
+        const val CH_PRE = "pre"
+        const val N_RING = 1
+        const val N_PRE = 2
+    }
+}
