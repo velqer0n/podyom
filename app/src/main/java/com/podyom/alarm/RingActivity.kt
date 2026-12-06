@@ -92,7 +92,7 @@ class RingActivity : Activity() {
         super.onDestroy()
     }
 
-    override fun onNewIntent(intent: android.content.Intent?) {
+    override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         if (!inMission) showRing()
     }

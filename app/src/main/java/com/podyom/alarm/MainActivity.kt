@@ -60,16 +60,16 @@ class MainActivity : Activity() {
         col.add(warnBox)
 
         val napScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
-        val nap = horizontal()
-        nap.add(text("Подремать:", 14f, C.DIM), WRAP, WRAP, end = dp(4))
+        val napRow = horizontal()
+        napRow.add(text("Подремать:", 14f, C.DIM), WRAP, WRAP, end = dp(4))
         for (m in intArrayOf(10, 20, 30, 60)) {
-            nap.add(text("$m мин", 14f, C.TEXT, true).apply {
+            napRow.add(text("$m мин", 14f, C.TEXT, true).apply {
                 setPadding(dp(14), dp(9), dp(14), dp(9))
                 clickBg(C.CARD, dpf(20))
                 setOnClickListener { nap(m) }
             }, WRAP, WRAP, start = dp(6))
         }
-        napScroll.addView(nap)
+        napScroll.addView(napRow)
         col.add(napScroll, top = dp(16))
 
         listBox = vertical()

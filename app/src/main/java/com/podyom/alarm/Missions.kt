@@ -61,9 +61,9 @@ class MathMission(act: Activity, level: Int, onActivity: () -> Unit, onDone: () 
     private val question: String
     private val answer: Int
     private var input = ""
-    private val display: TextView
+    private lateinit var answerBox: TextView
     private val h = Handler(Looper.getMainLooper())
-    override val view: View
+    override lateinit var view: View
 
     init {
         val (q, ans) = gen(level)
@@ -73,11 +73,11 @@ class MathMission(act: Activity, level: Int, onActivity: () -> Unit, onDone: () 
             val col = vertical().apply { gravity = Gravity.CENTER_HORIZONTAL }
             col.add(space(), MATCH, 0, 1f)
             col.add(text("$question =", 44f, C.TEXT, true).apply { gravity = Gravity.CENTER })
-            display = text("", 40f, C.TEXT, true).apply {
+            answerBox = text("", 40f, C.TEXT, true).apply {
                 gravity = Gravity.CENTER
                 background = rr(C.CARD, dpf(18))
             }
-            col.add(display, MATCH, dp(80), top = dp(22), start = dp(30), end = dp(30))
+            col.add(answerBox, MATCH, dp(80), top = dp(22), start = dp(30), end = dp(30))
             col.add(space(), MATCH, 0, 1f)
             val keys = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "⌫", "0", "OK")
             for (r in 0 until 4) {
@@ -101,24 +101,24 @@ class MathMission(act: Activity, level: Int, onActivity: () -> Unit, onDone: () 
             "OK" -> { check(); return }
             else -> if (input.length < 6) input += k
         }
-        display.text = input
+        answerBox.text = input
     }
 
     private fun check() {
         if (input.toIntOrNull() == answer) {
-            display.background = rr(0xFF173A28.toInt(), act.dpf(18))
+            answerBox.background = rr(0xFF173A28.toInt(), act.dpf(18))
             h.postDelayed({ complete() }, 250)
             return
         }
         input = ""
-        display.text = ""
-        display.background = rr(0xFF4A1C26.toInt(), act.dpf(18))
-        display.animate().translationX(act.dpf(12)).setDuration(60).withEndAction {
-            display.animate().translationX(-act.dpf(12)).setDuration(60).withEndAction {
-                display.animate().translationX(0f).setDuration(60).start()
+        answerBox.text = ""
+        answerBox.background = rr(0xFF4A1C26.toInt(), act.dpf(18))
+        answerBox.animate().translationX(act.dpf(12)).setDuration(60).withEndAction {
+            answerBox.animate().translationX(-act.dpf(12)).setDuration(60).withEndAction {
+                answerBox.animate().translationX(0f).setDuration(60).start()
             }.start()
         }.start()
-        h.postDelayed({ display.background = rr(C.CARD, act.dpf(18)) }, 600)
+        h.postDelayed({ answerBox.background = rr(C.CARD, act.dpf(18)) }, 600)
     }
 
     override fun stop() {
@@ -151,9 +151,9 @@ class TypingMission(act: Activity, level: Int, onActivity: () -> Unit, onDone: (
     Mission(act, level, onActivity, onDone) {
 
     private val target: String = pick(level)
-    private val phrase: TextView
-    private val edit: EditText
-    override val view: View
+    private lateinit var phrase: TextView
+    private lateinit var edit: EditText
+    override lateinit var view: View
 
     init {
         with(act) {
@@ -256,9 +256,9 @@ class TilesMission(act: Activity, level: Int, onActivity: () -> Unit, onDone: ()
     private var targets = setOf<Int>()
     private val found = mutableSetOf<Int>()
     private var showing = true
-    private val status: TextView
+    private lateinit var status: TextView
     private val h = Handler(Looper.getMainLooper())
-    override val view: View
+    override lateinit var view: View
 
     init {
         with(act) {
@@ -341,9 +341,9 @@ class ShakeMission(act: Activity, level: Int, onActivity: () -> Unit, onDone: ()
     private var count = 0
     private var last = 0L
     private val sm: SensorManager? = act.getSystemService(SensorManager::class.java)
-    private val counter: TextView
-    private val bar: View
-    override val view: View
+    private lateinit var counter: TextView
+    private lateinit var bar: View
+    override lateinit var view: View
 
     init {
         with(act) {
