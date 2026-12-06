@@ -52,10 +52,10 @@ object Perms {
         if (!pm.isIgnoringBatteryOptimizations(pkg) && !Store.flag(a, "hideBattery")) {
             out += Issue(
                 "Экономия батареи может мешать",
-                "Разрешите работу без ограничений, чтобы телефон не «усыпил» будильник.", false, "battery"
+                "Сведения о приложении → Батарея → «Без ограничений», чтобы телефон не «усыпил» будильник.", false, "battery"
             ) { act ->
-                act.toast("Найдите «Подъём» в списке и выберите «Не оптимизировать»")
-                open(act, Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                act.toast("Откройте «Батарея» и выберите «Без ограничений»")
+                open(act, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg")))
             }
         }
         return out

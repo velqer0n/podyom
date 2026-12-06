@@ -19,12 +19,17 @@ class App : Application() {
         val pre = NotificationChannel(CH_PRE, "Напоминание перед будильником", NotificationManager.IMPORTANCE_DEFAULT).apply {
             description = "За час до будильника — кнопка «Выключить заранее»"
         }
-        nm.createNotificationChannels(listOf(ring, pre))
+        val next = NotificationChannel(CH_NEXT, "Следующий будильник", NotificationManager.IMPORTANCE_LOW).apply {
+            description = "Тихое уведомление в шторке с отсчётом до будильника"
+            setShowBadge(false)
+        }
+        nm.createNotificationChannels(listOf(ring, pre, next))
     }
 
     companion object {
         const val CH_RING = "ring"
         const val CH_PRE = "pre"
+        const val CH_NEXT = "next"
         const val N_RING = 1
         const val N_PRE = 2
     }

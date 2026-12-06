@@ -78,6 +78,7 @@ object Scheduler {
         if (u == null) {
             am.cancel(firePi(c, null))
             am.cancel(prePi(c, 0, 0))
+            Notifs.next(c)
             return
         }
         val show = PendingIntent.getActivity(
@@ -101,6 +102,7 @@ object Scheduler {
         } else {
             am.cancel(prePi(c, 0, 0))
         }
+        Notifs.next(c)
     }
 
     /** Пропустить ближайшее срабатывание. Разовый будильник просто выключается. */

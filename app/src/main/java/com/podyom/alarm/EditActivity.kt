@@ -41,6 +41,8 @@ class EditActivity : Activity() {
     private var player: MediaPlayer? = null
     private var playBtn: TextView? = null
     private lateinit var volText: TextView
+    private lateinit var hourPicker: NumberPicker
+    private lateinit var minutePicker: NumberPicker
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -89,10 +91,19 @@ class EditActivity : Activity() {
             background = rr(C.CARD, dpf(20))
         }
         val pickers = horizontal().apply { gravity = Gravity.CENTER }
-        pickers.add(picker(23, a.hour) { a.hour = it; updateUntil() }, WRAP, WRAP)
-        pickers.add(text(":", 40f, C.TEXT).apply { setPadding(dp(14), 0, dp(14), dp(6)) }, WRAP, WRAP)
-        pickers.add(picker(59, a.minute) { a.minute = it; updateUntil() }, WRAP, WRAP)
+        hourPicker = picker(23, a.hour) { a.hour = it; updateUntil() }
+        minutePicker = picker(59, a.minute) { a.minute = it; updateUntil() }
+        pickers.add(hourPicker, WRAP, WRAP)
+        pickers.add(text(":", 40f, C.TEXT).apply {
+            setPadding(dp(14), 0, dp(14), dp(6))
+            setOnClickListener { typeTime(true) }
+        }, WRAP, WRAP)
+        pickers.add(minutePicker, WRAP, WRAP)
         timeCard.add(pickers, WRAP, WRAP)
+        timeCard.add(text("⌨  Ввести с клавиатуры", 14f, C.ACCENT, true).apply {
+            setPadding(dp(14), dp(6), dp(14), dp(6))
+            setOnClickListener { typeTime(true) }
+        }, WRAP, WRAP)
         untilText = text("", 14f, C.DIM).apply { gravity = Gravity.CENTER }
         timeCard.add(untilText, top = dp(4))
         col.add(timeCard, top = dp(6))
@@ -254,6 +265,76 @@ class EditActivity : Activity() {
             selectionDividerHeight = dp(1)
         }
         setOnValueChangedListener { _, _, v -> onChange(v) }
+        tapToType(this, max == 23)
+    }
+
+    /** Короткое нажатие по центральной цифре открывает ввод с клавиатуры. */
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    private fun tapToType(p: NumberPicker, hours: Boolean) {
+        var x = 0f
+        var y = 0f
+        var t = 0L
+        p.setOnTouchListener { v, e ->
+            when (e.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> { x = e.x; y = e.y; t = e.eventTime }
+                android.view.MotionEvent.ACTION_UP -> {
+                    val still = kotlin.math.abs(e.x - x) < dp(10) && kotlin.math.abs(e.y - y) < dp(10)
+                    val middle = e.y > v.height / 3f && e.y < v.height * 2 / 3f
+                    if (still && middle && e.eventTime - t < 350) v.post { typeTime(hours) }
+                }
+            }
+            false
+        }
+    }
+
+    private fun typeTime(focusHours: Boolean) {
+        fun field(v: Int) = EditText(this).apply {
+            setText(String.format(Locale.US, "%02d", v))
+            inputType = InputType.TYPE_CLASS_NUMBER
+            filters = arrayOf<android.text.InputFilter>(android.text.InputFilter.LengthFilter(2))
+            textSize = 40f
+            gravity = Gravity.CENTER
+            setTextColor(C.TEXT)
+            setSelectAllOnFocus(true)
+            background = rr(C.CARD2, dpf(14))
+        }
+        val hEd = field(a.hour)
+        val mEd = field(a.minute)
+        val box = horizontal().apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(16), dp(20), dp(16), dp(8))
+        }
+        box.add(hEd, dp(96), dp(80))
+        box.add(text(":", 40f, C.TEXT).apply { setPadding(dp(12), 0, dp(12), dp(6)) }, WRAP, WRAP)
+        box.add(mEd, dp(96), dp(80))
+        hEd.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, af: Int) {}
+            override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                if (hEd.hasFocus() && (s?.length ?: 0) == 2) mEd.requestFocus()
+            }
+        })
+        val dlg = AlertDialog.Builder(this)
+            .setTitle("Время будильника")
+            .setView(box)
+            .setPositiveButton("Готово") { _, _ ->
+                val hh = hEd.text.toString().toIntOrNull()
+                val mm = mEd.text.toString().toIntOrNull() ?: 0
+                if (hh == null || hh !in 0..23 || mm !in 0..59) {
+                    toast("Часы 0–23, минуты 0–59")
+                } else {
+                    a.hour = hh
+                    a.minute = mm
+                    hourPicker.value = hh
+                    minutePicker.value = mm
+                    updateUntil()
+                }
+            }
+            .setNegativeButton("Отмена", null)
+            .create()
+        dlg.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+        dlg.show()
+        (if (focusHours) hEd else mEd).requestFocus()
     }
 
     private fun section(col: LinearLayout, title: String): LinearLayout {

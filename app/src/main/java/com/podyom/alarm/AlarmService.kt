@@ -364,6 +364,7 @@ class AlarmService : Service() {
         current = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
+        Notifs.next(this)
         listener?.invoke()
     }
 

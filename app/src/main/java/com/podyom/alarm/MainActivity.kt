@@ -298,6 +298,7 @@ class MainActivity : Activity() {
         val pm = PopupMenu(this, anchor)
         pm.menu.add(0, 1, 0, "Сохранить копию будильников")
         pm.menu.add(0, 2, 0, "Восстановить из копии")
+        pm.menu.add(0, 5, 0, if (Notifs.barEnabled(this)) "Скрыть отсчёт в шторке" else "Показывать отсчёт в шторке")
         pm.menu.add(0, 3, 0, "Если будильник не звонит")
         pm.menu.add(0, 4, 0, "О приложении")
         pm.setOnMenuItemClickListener { item ->
@@ -313,11 +314,17 @@ class MainActivity : Activity() {
                         .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/json", "text/plain", "application/octet-stream")),
                     RQ_IMPORT
                 )
+                5 -> {
+                    Store.setFlag(this, "hideBar", Notifs.barEnabled(this))
+                    Notifs.next(this)
+                    toast(if (Notifs.barEnabled(this)) "Отсчёт до будильника в шторке включён" else "Отсчёт скрыт")
+                }
                 3 -> AlertDialog.Builder(this).setTitle("Если будильник не звонит")
                     .setMessage(
                         "1. Исправьте все предупреждения на главном экране.\n\n" +
-                            "2. Samsung: Настройки → Батарея → Ограничения фонового использования → " +
-                            "убедитесь, что «Подъём» нет в «Спящих» и «Глубоко спящих» приложениях.\n\n" +
+                            "2. Samsung: удерживайте значок «Подъём» → ⓘ Сведения → Батарея → «Без ограничений». " +
+                            "Также в Настройки → Батарея → Ограничения фонового использования " +
+                            "убедитесь, что «Подъём» нет в «Спящих» приложениях.\n\n" +
                             "3. Xiaomi/Redmi: в настройках приложения включите «Автозапуск» и " +
                             "уберите ограничения батареи.\n\n" +
                             "4. Нажмите ⋮ у будильника → «Проверить», чтобы услышать, как он звучит."
