@@ -101,6 +101,11 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        newVersion = null
+        Updates.checkInBackground(this) { r ->
+            newVersion = r.name.ifBlank { "" }
+            refreshWarnings()
+        }
         refresh()
         h.removeCallbacks(tick)
         h.postDelayed(tick, 20_000)
@@ -134,8 +139,20 @@ class MainActivity : Activity() {
         }
     }
 
+    private var newVersion: String? = null
+
     private fun refreshWarnings() {
         warnBox.removeAllViews()
+        newVersion?.let { v ->
+            val box = horizontal().apply {
+                setPadding(dp(16), dp(12), dp(12), dp(12))
+                clickBg(C.SOFT_BG, dpf(16))
+                setOnClickListener { startActivity(Intent(this@MainActivity, UpdateActivity::class.java)) }
+            }
+            box.add(text("Доступна новая версия $v", 15f, C.TEXT, true), 0, WRAP, 1f)
+            box.add(text("Обновить ›", 14f, C.ACCENT, true), WRAP, WRAP)
+            warnBox.add(box, top = dp(12))
+        }
         if (WakeCheck.pending(this)) {
             val box = vertical().apply {
                 setPadding(dp(16), dp(14), dp(16), dp(14))
@@ -313,6 +330,7 @@ class MainActivity : Activity() {
         val pm = PopupMenu(this, anchor)
         pm.menu.add(0, 1, 0, "Сохранить копию будильников")
         pm.menu.add(0, 2, 0, "Восстановить из копии")
+        pm.menu.add(0, 6, 0, "Обновления")
         pm.menu.add(0, 3, 0, "Если будильник не звонит")
         pm.menu.add(0, 4, 0, "О приложении")
         pm.setOnMenuItemClickListener { item ->
@@ -328,6 +346,7 @@ class MainActivity : Activity() {
                         .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/json", "text/plain", "application/octet-stream")),
                     RQ_IMPORT
                 )
+                6 -> startActivity(Intent(this, UpdateActivity::class.java))
                 3 -> AlertDialog.Builder(this).setTitle("Если будильник не звонит")
                     .setMessage(
                         "1. Исправьте все предупреждения на главном экране.\n\n" +
