@@ -3,7 +3,8 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val runNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+// +10: продолжение нумерации после старого репозитория (последняя там была 1.0.9).
+val runNumber = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1) + 10
 // Постоянный ключ подписи этого приложения: обновления ставятся поверх без потери будильников.
 val keystoreFile = rootProject.file("signing/podyom.p12")
 

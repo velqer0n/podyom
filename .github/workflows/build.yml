@@ -21,24 +21,27 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v5
 
+      - name: Номер версии
+        run: echo "V=$(( ${{ github.run_number }} + 10 ))" >> "$GITHUB_ENV"
+
       - name: Сборка
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon --stacktrace
           mkdir -p out
-          cp app/build/outputs/apk/release/app-release.apk "out/Podyom-1.0.${{ github.run_number }}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "out/Podyom-1.0.${{ env.V }}.apk"
           git log -1 --pretty=%s > out/notes.txt
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Podyom-1.0.${{ github.run_number }}
+          name: Podyom-1.0.${{ env.V }}
           path: out/*.apk
 
       - name: Релиз
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: Подъём 1.0.${{ github.run_number }}
+          tag_name: v1.0.${{ env.V }}
+          name: Подъём 1.0.${{ env.V }}
           body_path: out/notes.txt
           files: out/*.apk
           make_latest: true

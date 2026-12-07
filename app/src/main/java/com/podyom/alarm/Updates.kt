@@ -20,7 +20,7 @@ import java.net.URL
 
 /** Проверка новых версий на странице Releases открытого репозитория. */
 object Updates {
-    private const val API = "https://api.github.com/repos/velqer0n/alarm/releases/latest"
+    private const val API = "https://api.github.com/repos/velqer0n/podyom/releases/latest"
 
     class Release(val code: Long, val name: String, val notes: String, val apkUrl: String)
 
