@@ -18,9 +18,9 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
-/** Проверка новых версий в публичном репозитории с готовыми APK. */
+/** Проверка новых версий на странице Releases открытого репозитория. */
 object Updates {
-    private const val API = "https://api.github.com/repos/velqer0n/alarm-releases/releases/latest"
+    private const val API = "https://api.github.com/repos/velqer0n/alarm/releases/latest"
 
     class Release(val code: Long, val name: String, val notes: String, val apkUrl: String)
 
