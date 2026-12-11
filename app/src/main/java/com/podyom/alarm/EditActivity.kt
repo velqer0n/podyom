@@ -43,14 +43,22 @@ class EditActivity : Activity() {
     private lateinit var volText: TextView
     private lateinit var hourPicker: NumberPicker
     private lateinit var minutePicker: NumberPicker
+    private var seriesText: TextView? = null
+    /** Массовое изменение: id выбранных будильников. */
+    private var bulkIds: IntArray? = null
+    private var original: JSONObject? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val id = intent.getIntExtra("id", -1)
+        bulkIds = intent.getIntArrayExtra("ids")?.takeIf { it.isNotEmpty() }
+        val bulkFirst = bulkIds?.let { ids -> Store.get(this, ids[0]) }
         a = savedInstanceState?.getString("state")?.let { Alarm.fromJson(JSONObject(it)) }
+            ?: bulkFirst
             ?: Store.get(this, id)
             ?: Alarm(-1)
-        isNew = a.id < 0
+        original = savedInstanceState?.getString("original")?.let { JSONObject(it) } ?: bulkFirst?.toJson()
+        isNew = a.id < 0 && bulkIds == null
         if (a.quick) {
             a.quick = false
             a.days = 0
@@ -64,6 +72,7 @@ class EditActivity : Activity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString("state", a.toJson().toString())
+        original?.let { outState.putString("original", it.toString()) }
     }
 
     override fun onPause() {
@@ -81,8 +90,19 @@ class EditActivity : Activity() {
             setPadding(dp(8), dp(10), dp(16), dp(10))
             setOnClickListener { finish() }
         }, WRAP, WRAP)
-        top.add(text(if (isNew) "Новый будильник" else "Будильник", 18f, C.TEXT, true), 0, WRAP, 1f)
+        val title = when {
+            bulkIds != null -> "Изменить: ${bulkIds!!.size} шт."
+            isNew -> "Новый будильник"
+            else -> "Будильник"
+        }
+        top.add(text(title, 18f, C.TEXT, true), 0, WRAP, 1f)
         col.add(top)
+        if (bulkIds != null) {
+            col.add(text(
+                "Меняйте только нужное — остальные настройки у каждого будильника останутся как были. " +
+                    "Время и дни здесь не меняются.", 13f, C.DIM
+            ), top = dp(4), start = dp(6), end = dp(6))
+        }
 
         // Время
         val timeCard = vertical().apply {
@@ -106,6 +126,13 @@ class EditActivity : Activity() {
         }, WRAP, WRAP)
         untilText = text("", 14f, C.DIM).apply { gravity = Gravity.CENTER }
         timeCard.add(untilText, top = dp(4))
+        seriesText = text("", 15f, C.TEXT, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            clickBg(C.CARD2, dpf(14))
+            setOnClickListener { seriesDialog() }
+        }
+        timeCard.add(seriesText!!, WRAP, WRAP, top = dp(10))
         col.add(timeCard, top = dp(6))
 
         // Название
@@ -127,6 +154,7 @@ class EditActivity : Activity() {
             })
         }
         col.add(label, top = dp(12))
+        if (bulkIds != null) { timeCard.visibility = View.GONE; label.visibility = View.GONE }
 
         // Дни
         val daysCard = vertical().apply {
@@ -157,6 +185,7 @@ class EditActivity : Activity() {
         daysCard.add(dRow, top = dp(8))
         daysCard.add(text("Если не выбрать дни — зазвонит один раз", 12f, C.DIM), top = dp(8))
         col.add(daysCard, top = dp(12))
+        if (bulkIds != null) daysCard.visibility = View.GONE
 
         // Выключение
         val off = section(col, "Как выключать")
@@ -171,20 +200,23 @@ class EditActivity : Activity() {
         }
         row(off, "try", "Попробовать миссию") { tryMission() }
         row(off, "wake", "Проверка «Я проснулся»") {
-            AlertDialog.Builder(this)
-                .setTitle("Проверка «Я проснулся»")
-                .setMessage(
-                    "После выключения придёт уведомление «Вы проснулись?». " +
-                        "Если за 90 секунд не нажать «Я встал», будильник зазвонит снова."
-                )
-                .setPositiveButton("Выбрать") { _, _ ->
-                    choose("Когда спросить", WakeCheck.NAMES, WakeCheck.OPTIONS.indexOf(a.wakeCheck)) {
-                        a.wakeCheck = WakeCheck.OPTIONS[it]
-                    }
-                }
-                .setNegativeButton("Отмена", null)
-                .show()
+            choose(
+                "Проверка «Я проснулся»", WakeCheck.NAMES, WakeCheck.OPTIONS.indexOf(a.wakeCheck),
+                "После выключения спрошу «Вы проснулись?». Если за 90 секунд не нажать «Я встал», будильник зазвонит снова."
+            ) { a.wakeCheck = WakeCheck.OPTIONS[it] }
         }
+        row(off, "wakeMax", "Переспрашивать") {
+            choose(
+                "Сколько раз переспрашивать", WAKE_MAX_NAMES, WAKE_MAX.indexOf(a.wakeMax),
+                "Сколько раз подряд проверка может снова будить. Потом оставит в покое."
+            ) { a.wakeMax = WAKE_MAX[it] }
+        }
+        switchRow(off, "Не проверять ночью", "Если выключили с 0:00 до 5:00", a.wakeNight, "wakeNight") { a.wakeNight = it }
+        switchRow(
+            off, "Усиление, если не просыпаюсь",
+            "Повторные звонки сразу громко и с сильной вибрацией, с 3-го — фонарик, миссия сложнее, без «Отложить»",
+            a.escalate, "escalate"
+        ) { a.escalate = it }
 
         // Звук
         val snd = section(col, "Звук")
@@ -217,10 +249,12 @@ class EditActivity : Activity() {
         snd.add(volRow)
         switchRow(snd, "Вибрация", null, a.vibrate) { a.vibrate = it }
         row(snd, "ramp", "Плавное нарастание") {
-            choose("Громкость нарастает за", RAMP_NAMES, RAMP.indexOf(a.rampSec)) { a.rampSec = RAMP[it] }
+            choose("Громкость нарастает за", RAMP_NAMES, RAMP.indexOf(a.rampSec),
+                "Звонок начинается тихо и за это время доходит до выбранной громкости.") { a.rampSec = RAMP[it] }
         }
         row(snd, "keys", "Кнопки громкости") {
-            choose("Кнопки громкости во время звонка", KEYS, a.volumeKeys) { a.volumeKeys = it }
+            choose("Кнопки громкости во время звонка", KEYS, a.volumeKeys,
+                "Работают и тогда, когда экрана будильника не видно.") { a.volumeKeys = it }
         }
 
         // Отложить
@@ -241,8 +275,9 @@ class EditActivity : Activity() {
         switchRow(other, "Напоминание за час", "Отсчёт в шторке и кнопка «Выключить заранее»", a.preNotify) {
             a.preNotify = it
         }
+        row(other, "group", "Папка") { chooseGroup() }
 
-        if (!isNew) {
+        if (!isNew && bulkIds == null) {
             col.add(text("Удалить будильник", 16f, C.BAD, true).apply {
                 gravity = Gravity.CENTER
                 setPadding(0, dp(16), 0, dp(16))
@@ -369,7 +404,10 @@ class EditActivity : Activity() {
         rowViews[key] = r
     }
 
-    private fun switchRow(card: LinearLayout, title: String, sub: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
+    private fun switchRow(
+        card: LinearLayout, title: String, sub: String?, checked: Boolean, key: String? = null,
+        onChange: (Boolean) -> Unit
+    ) {
         val r = horizontal().apply { setPadding(dp(16), dp(10), dp(12), dp(10)) }
         val texts = vertical()
         texts.add(text(title, 16f))
@@ -384,11 +422,20 @@ class EditActivity : Activity() {
         r.setOnClickListener { sw.toggle() }
         r.rippleOnly()
         card.add(r)
+        if (key != null) rowViews[key] = r
     }
 
-    private fun choose(title: String, items: Array<String>, selected: Int, onPick: (Int) -> Unit) {
-        AlertDialog.Builder(this)
-            .setTitle(title)
+    private fun choose(
+        title: String, items: Array<String>, selected: Int, hint: String? = null,
+        onPick: (Int) -> Unit
+    ) {
+        val b = AlertDialog.Builder(this)
+        if (hint == null) b.setTitle(title) else b.setCustomTitle(vertical().apply {
+            setPadding(dp(24), dp(20), dp(24), dp(4))
+            add(text(title, 19f, C.TEXT, true))
+            add(text(hint, 14f, C.DIM), top = dp(6))
+        })
+        b
             .setSingleChoiceItems(items, selected) { d, w ->
                 d.dismiss()
                 onPick(w)
@@ -410,6 +457,12 @@ class EditActivity : Activity() {
         rowViews["try"]?.visibility = if (a.mission == 0) View.GONE else View.VISIBLE
         values["try"]?.text = ""
         values["wake"]?.text = WakeCheck.NAMES.getOrElse(WakeCheck.OPTIONS.indexOf(a.wakeCheck)) { "${a.wakeCheck} мин" }
+        values["wakeMax"]?.text = WAKE_MAX_NAMES.getOrElse(WAKE_MAX.indexOf(a.wakeMax)) { "${a.wakeMax}" }
+        val wakeOn = if (a.wakeCheck > 0) View.VISIBLE else View.GONE
+        rowViews["wakeMax"]?.visibility = wakeOn
+        rowViews["wakeNight"]?.visibility = wakeOn
+        values["group"]?.text = a.group.ifBlank { "Без папки" }
+        updateSeriesLabel()
         values["sound"]?.text = a.soundName.ifBlank { "По умолчанию" }
         values["ramp"]?.text = RAMP_NAMES.getOrElse(RAMP.indexOf(a.rampSec)) { "${a.rampSec} с" }
         values["keys"]?.text = KEYS_SHORT[a.volumeKeys]
@@ -435,6 +488,152 @@ class EditActivity : Activity() {
         val tmp = Alarm.fromJson(a.toJson()).apply { enabled = true; skipUntil = 0; quick = false }
         val now = System.currentTimeMillis()
         untilText.text = Scheduler.next(tmp, now)?.let { "Зазвонит ${Fmt.until(it - now)} · ${Fmt.whenAt(it)}" } ?: ""
+        updateSeriesLabel()
+    }
+
+    private fun updateSeriesLabel() {
+        seriesText?.text = if (a.isSeries) {
+            val end = a.startMin + a.spanMin
+            "Серия: ${a.count} раз, каждые ${a.interval} мин, до ${Fmt.time(end / 60 % 24, end % 60)}  ›"
+        } else "＋ Несколько будильников подряд"
+    }
+
+    /* ---------- серия: любые два поля из трёх, третье считается ---------- */
+
+    private fun seriesDialog() {
+        val box = vertical().apply { setPadding(dp(22), dp(8), dp(22), dp(4)) }
+        box.add(text("Начало — ${Fmt.time(a.hour, a.minute)} (время сверху). Заполните любые два поля, третье посчитаю сам.", 14f, C.DIM))
+        fun field(hint: String, type: Int) = EditText(this).apply {
+            this.hint = hint
+            setHintTextColor(C.DIM)
+            setTextColor(C.TEXT)
+            textSize = 20f
+            inputType = type
+            gravity = Gravity.CENTER
+            setSelectAllOnFocus(true)
+            background = rr(C.CARD2, dpf(12))
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+        }
+        val timeType = InputType.TYPE_CLASS_DATETIME or InputType.TYPE_DATETIME_VARIATION_TIME
+        val endEd = field("ЧЧ:ММ", timeType)
+        val cntEd = field("раз", InputType.TYPE_CLASS_NUMBER)
+        val intEd = field("мин", InputType.TYPE_CLASS_NUMBER)
+        val fields = listOf(endEd, cntEd, intEd)
+        for ((title, ed) in listOf("До (последний)" to endEd, "Сколько раз" to cntEd, "Каждые, мин" to intEd)) {
+            val row = horizontal()
+            row.add(text(title, 16f), 0, WRAP, 1f)
+            row.add(ed, dp(120), WRAP)
+            box.add(row, top = dp(10))
+        }
+        val result = text("", 15f, C.TEXT, true)
+        box.add(result, top = dp(14))
+
+        val order = mutableListOf<Int>()
+        var updating = false
+        var okCount = 0
+        var okInterval = 0
+        val start = a.startMin
+        fun minutesOf(t: String): Int? {
+            val digits = t.filter { it.isDigit() }
+            val (h, m) = when {
+                t.contains(':') || t.contains('.') -> {
+                    val parts = t.split(':', '.')
+                    (parts.getOrNull(0)?.trim()?.toIntOrNull() ?: return null) to (parts.getOrNull(1)?.trim()?.toIntOrNull() ?: 0)
+                }
+                digits.length <= 2 -> (digits.toIntOrNull() ?: return null) to 0
+                else -> (digits.dropLast(2).toIntOrNull() ?: return null) to digits.takeLast(2).toInt()
+            }
+            if (h !in 0..23 || m !in 0..59) return null
+            return h * 60 + m
+        }
+        fun set(ed: EditText, v: String) { updating = true; ed.setText(v); updating = false }
+        fun recompute() {
+            okCount = 0; okInterval = 0
+            if (order.size < 2) { result.text = "Заполните ещё ${2 - order.size} поле(я)"; result.setTextColor(C.DIM); return }
+            val missing = (0..2).first { it !in order.takeLast(2) }
+            val end = minutesOf(endEd.text.toString())
+            val cnt = cntEd.text.toString().toIntOrNull()
+            val itv = intEd.text.toString().toIntOrNull()
+            var c = 0; var i = 0
+            when (missing) {
+                0 -> if (cnt != null && itv != null) { c = cnt; i = itv }
+                1 -> if (end != null && itv != null && itv > 0) {
+                    val span = (end - start + 1440) % 1440
+                    i = itv; c = span / itv + 1
+                }
+                2 -> if (end != null && cnt != null && cnt >= 2) {
+                    val span = (end - start + 1440) % 1440
+                    c = cnt; i = span / (cnt - 1)
+                }
+            }
+            if (c < 2 || c > 60 || i < 1 || (c - 1) * i >= 1440) {
+                result.text = "Так не получится: от 2 до 60 будильников, интервал от 1 минуты, всё в пределах суток"
+                result.setTextColor(C.BAD)
+                return
+            }
+            val last = start + (c - 1) * i
+            val lastStr = Fmt.time(last / 60 % 24, last % 60)
+            when (missing) {
+                0 -> set(endEd, lastStr)
+                1 -> set(cntEd, "$c")
+                2 -> set(intEd, "$i")
+            }
+            okCount = c; okInterval = i
+            val list = (0 until minOf(c, 4)).joinToString(", ") { val m = start + it * i; Fmt.time(m / 60 % 24, m % 60) }
+            val exact = end == null || missing == 0 || (end - start + 1440) % 1440 == (c - 1) * i
+            result.text = "$c будильников: $list${if (c > 4) " … " else ""}${if (c > 4) lastStr else ""}" +
+                if (!exact) "\nРовно не делится — последний будет в $lastStr" else ""
+            result.setTextColor(C.TEXT)
+        }
+        fields.forEachIndexed { idx, ed ->
+            ed.addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, af: Int) {}
+                override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
+                override fun afterTextChanged(e: Editable?) {
+                    if (updating) return
+                    order.remove(idx)
+                    if (!e.isNullOrBlank()) order.add(idx)
+                    recompute()
+                }
+            })
+        }
+        if (a.isSeries) {
+            set(cntEd, "${a.count}"); set(intEd, "${a.interval}")
+            order.addAll(listOf(1, 2))
+            recompute()
+        } else recompute()
+
+        val b = AlertDialog.Builder(this)
+            .setTitle("Несколько будильников подряд")
+            .setView(ScrollView(this).apply { addView(box) })
+            .setPositiveButton("Готово") { _, _ ->
+                if (okCount >= 2) {
+                    a.count = okCount; a.interval = okInterval
+                    updateSeriesLabel(); updateUntil()
+                } else toast("Серия не задана: заполните два поля")
+            }
+            .setNegativeButton("Отмена", null)
+        if (a.isSeries) b.setNeutralButton("Убрать серию") { _, _ -> a.count = 1; updateSeriesLabel(); updateUntil() }
+        val dlg = b.create()
+        dlg.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        dlg.show()
+    }
+
+    /* ---------- папка ---------- */
+
+    private fun chooseGroup() {
+        val groups = Store.all(this).map { it.group }.filter { it.isNotBlank() }.distinct().sorted()
+        val items = listOf("Без папки") + groups + "Новая папка…"
+        choose("Папка", items.toTypedArray(), if (a.group.isBlank()) 0 else groups.indexOf(a.group) + 1) { w ->
+            when {
+                w == 0 -> a.group = ""
+                w <= groups.size -> a.group = groups[w - 1]
+                else -> askText("Новая папка", "Например: Будни, Выходные, Ночные") { name ->
+                    a.group = name
+                    updateRows()
+                }
+            }
+        }
     }
 
     /* ---------- мелодия ---------- */
@@ -590,6 +789,24 @@ class EditActivity : Activity() {
 
     private fun save() {
         stopPreview()
+        val ids = bulkIds
+        val orig = original
+        if (ids != null && orig != null) {
+            // Меняем только то, что поменяли здесь.
+            val now = a.toJson()
+            val skip = setOf("id", "hour", "minute", "days", "enabled", "label", "skipUntil", "quick", "at", "count", "interval")
+            val keys = now.keys().asSequence().filter { it !in skip && now.opt(it)?.toString() != orig.opt(it)?.toString() }.toList()
+            for (id in ids) {
+                val x = Store.get(this, id) ?: continue
+                val j = x.toJson()
+                for (k in keys) j.put(k, now.opt(k))
+                Store.put(this, Alarm.fromJson(j))
+            }
+            Scheduler.reschedule(this)
+            toast(if (keys.isEmpty()) "Ничего не изменено" else "Изменено будильников: ${ids.size}")
+            finish()
+            return
+        }
         if (a.id < 0) a.id = Store.newId(this)
         a.enabled = true
         a.skipUntil = 0
@@ -626,6 +843,8 @@ class EditActivity : Activity() {
         private val KEYS_SHORT = arrayOf("Тише на минуту", "Отложить", "Как обычно")
         private val SNOOZE_MIN = listOf(1, 3, 5, 10, 15, 20, 30)
         private val SNOOZE_MAX = listOf(0, 1, 2, 3, 5, 10, -1)
+        private val WAKE_MAX = listOf(1, 2, 3, -1)
+        private val WAKE_MAX_NAMES = arrayOf("1 раз", "2 раза", "3 раза", "Без ограничений")
         private val SNOOZE_MAX_NAMES = arrayOf("Нельзя", "1 раз", "2 раза", "3 раза", "5 раз", "10 раз", "Без ограничений")
     }
 }

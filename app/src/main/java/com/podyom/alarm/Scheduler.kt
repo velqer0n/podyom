@@ -20,32 +20,57 @@ object Scheduler {
         return (days shr idx) and 1 == 1
     }
 
-    /** Ближайшее срабатывание строго после [from], без учёта пропуска. */
-    private fun occurrence(a: Alarm, from: Long): Long {
+    /** Ближайшее время h:m строго после [from] в разрешённые дни. */
+    private fun occurrence(min: Int, days: Int, from: Long): Long {
         val cal = Calendar.getInstance().apply {
             timeInMillis = from
-            set(Calendar.HOUR_OF_DAY, a.hour)
-            set(Calendar.MINUTE, a.minute)
+            set(Calendar.HOUR_OF_DAY, (min / 60) % 24)
+            set(Calendar.MINUTE, min % 60)
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
         }
         if (cal.timeInMillis <= from) cal.add(Calendar.DAY_OF_YEAR, 1)
-        if (a.days != 0) {
+        if (days != 0) {
             var i = 0
-            while (!matches(a.days, cal) && i < 8) { cal.add(Calendar.DAY_OF_YEAR, 1); i++ }
+            while (!matches(days, cal) && i < 8) { cal.add(Calendar.DAY_OF_YEAR, 1); i++ }
         }
         return cal.timeInMillis
     }
 
+    /** Минуты суток каждого будильника серии (для обычного — одно значение). */
+    fun times(a: Alarm): List<Int> = (0 until a.count).map { (a.startMin + it * a.interval) % 1440 }
+
     fun next(a: Alarm, from: Long = System.currentTimeMillis()): Long? {
         if (!a.enabled) return null
         if (a.quick) return a.at.takeIf { it > from }
-        val t = occurrence(a, from)
-        if (a.skipUntil > t) {
-            if (a.days == 0) return null
-            return occurrence(a, a.skipUntil - 1)
+        val base = maxOf(from, a.skipUntil - 1)
+        if (!a.isSeries) return occurrence(a.startMin, a.days, base)
+        // Серия считается от своего начала: дни недели относятся к началу,
+        // даже если часть серии переходит за полночь.
+        val step = a.interval * 60_000L
+        var start = occurrence(a.startMin, a.days, base - a.spanMin * 60_000L - 60_000L)
+        repeat(3) {
+            for (k in 0 until a.count) {
+                val t = start + k * step
+                if (t > base) return t
+            }
+            start = occurrence(a.startMin, a.days, start)
         }
-        return t
+        return start
+    }
+
+    /** Конец «прогона» серии, к которому относится момент [t] (или ближайший после него). */
+    fun runEnd(a: Alarm, t: Long): Long {
+        if (!a.isSeries) return t
+        val span = a.spanMin * 60_000L
+        val start = occurrence(a.startMin, a.days, t - span - 60_000L)
+        return start + span
+    }
+
+    /** Последний ли это будильник в своей серии (для разовой серии — после него выключаем). */
+    fun isLastInRun(a: Alarm, at: Long): Boolean {
+        if (!a.isSeries) return true
+        return runEnd(a, at) - at < 60_000L
     }
 
     fun upcoming(c: Context, from: Long = System.currentTimeMillis()): Upcoming? {
@@ -105,15 +130,26 @@ object Scheduler {
         Notifs.next(c)
     }
 
-    /** Пропустить ближайшее срабатывание. Разовый будильник просто выключается. */
+    /** Пропустить ближайшее срабатывание (у серии — весь ближайший прогон). Разовый просто выключается. */
     fun skipNext(c: Context, id: Int) {
         val a = Store.get(c, id) ?: return
         val t = next(a) ?: return
+        val end = runEnd(a, t)
         when {
             a.quick -> Store.delete(c, id)
-            a.days == 0 -> { a.enabled = false; Store.put(c, a) }
-            else -> { a.skipUntil = t + 1; Store.put(c, a) }
+            a.days == 0 -> { a.enabled = false; a.skipUntil = 0; Store.put(c, a) }
+            else -> { a.skipUntil = end + 1; Store.put(c, a) }
         }
+        reschedule(c)
+    }
+
+    /** Выключить остаток текущей серии (во время звонка). */
+    fun skipRestOfRun(c: Context, id: Int, now: Long = System.currentTimeMillis()) {
+        val a = Store.get(c, id) ?: return
+        if (!a.isSeries) return
+        val end = runEnd(a, now)
+        if (a.days == 0) { a.enabled = false; a.skipUntil = 0 } else a.skipUntil = maxOf(end, now) + 1
+        Store.put(c, a)
         reschedule(c)
     }
 }

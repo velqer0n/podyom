@@ -49,7 +49,12 @@ class AlarmReceiver : BroadcastReceiver() {
             return
         }
         if (!snooze && (a.days == 0 || a.quick)) {
-            a.enabled = false
+            if (a.quick || Scheduler.isLastInRun(a, at)) {
+                a.enabled = false
+                a.skipUntil = 0
+            } else {
+                a.skipUntil = at + 1 // разовая серия: дальше звонят следующие
+            }
             Store.put(c, a)
         }
         Scheduler.reschedule(c, maxOf(now, at) + 1000)

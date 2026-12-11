@@ -65,12 +65,13 @@ object WakeCheck {
         clear(c)
         if (Store.get(c, id) == null) return
         Wake.acquire(c)
-        AlarmService.start(c, id, false)
+        AlarmService.start(c, id, false, recheck = true)
     }
 
     fun confirm(c: Context) {
         val was = pending(c)
         clear(c)
+        Store.setWakeRound(c, 0)
         if (was) c.toast("Доброе утро!")
     }
 
@@ -85,7 +86,10 @@ object WakeCheck {
         val open = PendingIntent.getActivity(c, 10, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val n = Notification.Builder(c, App.CH_CHECK)
             .setSmallIcon(R.drawable.ic_stat)
-            .setContentTitle("Вы проснулись?")
+            .setContentTitle(
+                if (Store.get(c, Store.checkId(c))?.wakeMax?.let { it > 1 } == true)
+                    "Вы проснулись? (проверка ${Store.wakeRound(c)})" else "Вы проснулись?"
+            )
             .setContentText("Нажмите «Я встал», иначе будильник зазвонит снова")
             .setContentIntent(open)
             .setWhen(deadline)

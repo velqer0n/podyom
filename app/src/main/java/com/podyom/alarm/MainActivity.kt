@@ -29,6 +29,13 @@ class MainActivity : Activity() {
     private lateinit var warnBox: LinearLayout
     private lateinit var headline: TextView
     private lateinit var subline: TextView
+    private lateinit var selBar: LinearLayout
+    private lateinit var selTitle: TextView
+    private lateinit var actionBar: LinearLayout
+    private lateinit var fab: TextView
+    private val selected = linkedSetOf<Int>()
+    private val selecting get() = selected.isNotEmpty()
+    private var autoOpened = false
 
     private val tick = object : Runnable {
         override fun run() {
@@ -50,6 +57,26 @@ class MainActivity : Activity() {
             setOnClickListener { appMenu(it) }
         }, WRAP, WRAP)
         col.add(top)
+
+        selBar = horizontal().apply {
+            visibility = View.GONE
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+        }
+        selBar.add(text("✕", 24f, C.TEXT).apply {
+            setPadding(dp(6), dp(4), dp(16), dp(4))
+            setOnClickListener { clearSelection() }
+        }, WRAP, WRAP)
+        selTitle = text("", 19f, C.TEXT, true)
+        selBar.add(selTitle, 0, WRAP, 1f)
+        selBar.add(text("Все", 16f, C.ACCENT, true).apply {
+            setPadding(dp(12), dp(6), dp(6), dp(6))
+            setOnClickListener {
+                val all = Store.all(this@MainActivity).map { it.id }
+                if (selected.containsAll(all)) selected.clear() else selected.addAll(all)
+                refresh()
+            }
+        }, WRAP, WRAP)
+        col.add(selBar, top = dp(6))
 
         headline = text("", 22f, C.TEXT, true)
         subline = text("", 14f, C.DIM)
@@ -78,7 +105,7 @@ class MainActivity : Activity() {
         scroll.addView(col)
         root.addView(scroll, FrameLayout.LayoutParams(MATCH, MATCH))
 
-        val fab = text("+", 34f, C.ON_ACCENT, true).apply {
+        fab = text("+", 34f, C.ON_ACCENT, true).apply {
             gravity = Gravity.CENTER
             clickBg(C.ACCENT, dpf(32))
             elevation = dpf(6)
@@ -86,6 +113,30 @@ class MainActivity : Activity() {
         }
         root.addView(fab, FrameLayout.LayoutParams(dp(64), dp(64), Gravity.BOTTOM or Gravity.END).apply {
             setMargins(0, 0, dp(22), dp(26))
+        })
+        actionBar = horizontal().apply {
+            visibility = View.GONE
+            gravity = Gravity.CENTER
+            setPadding(dp(6), dp(8), dp(6), dp(8))
+            background = rr(C.CARD2, dpf(22))
+            elevation = dpf(8)
+        }
+        for ((name, act) in listOf<Pair<String, () -> Unit>>(
+            "Вкл" to { bulkEnable(true) },
+            "Выкл" to { bulkEnable(false) },
+            "Изменить" to { bulkEdit() },
+            "В папку" to { bulkFolder() },
+            "Удалить" to { bulkDelete() },
+        )) {
+            actionBar.add(text(name, 14f, if (name == "Удалить") C.BAD else C.TEXT, true).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(4), dp(12), dp(4), dp(12))
+                rippleOnly()
+                setOnClickListener { act() }
+            }, 0, WRAP, 1f)
+        }
+        root.addView(actionBar, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM).apply {
+            setMargins(dp(12), 0, dp(12), dp(16))
         })
         setContentView(root)
 
@@ -109,6 +160,19 @@ class MainActivity : Activity() {
         refresh()
         h.removeCallbacks(tick)
         h.postDelayed(tick, 20_000)
+        // Если будильник звонит, а вы открыли приложение — сразу показать экран выключения.
+        if (AlarmService.current != null && !AlarmService.preview) {
+            if (!autoOpened) {
+                autoOpened = true
+                startActivity(AlarmService.ringIntent(this))
+            }
+        } else autoOpened = false
+    }
+
+    @Deprecated("Back без AndroidX")
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        if (selecting) clearSelection() else super.onBackPressed()
     }
 
     override fun onPause() {
@@ -143,6 +207,16 @@ class MainActivity : Activity() {
 
     private fun refreshWarnings() {
         warnBox.removeAllViews()
+        if (AlarmService.current != null && !AlarmService.preview) {
+            val box = horizontal().apply {
+                setPadding(dp(16), dp(16), dp(12), dp(16))
+                clickBg(C.WARN_BG, dpf(16))
+                setOnClickListener { startActivity(AlarmService.ringIntent(this@MainActivity)) }
+            }
+            box.add(text("Звонит будильник", 17f, C.TEXT, true), 0, WRAP, 1f)
+            box.add(text("Выключить ›", 15f, C.ACCENT, true), WRAP, WRAP)
+            warnBox.add(box, top = dp(12))
+        }
         newVersion?.let { v ->
             val box = horizontal().apply {
                 setPadding(dp(16), dp(12), dp(12), dp(12))
@@ -194,50 +268,221 @@ class MainActivity : Activity() {
     private fun refreshList() {
         listBox.removeAllViews()
         val now = System.currentTimeMillis()
-        val list = Store.all(this).sortedWith(compareBy({ if (it.quick) 0 else 1 }, { it.hour * 60 + it.minute }))
+        val all = Store.all(this)
+        selected.retainAll(all.map { it.id }.toSet())
+        selBar.visibility = if (selecting) View.VISIBLE else View.GONE
+        actionBar.visibility = if (selecting) View.VISIBLE else View.GONE
+        fab.visibility = if (selecting) View.GONE else View.VISIBLE
+        selTitle.text = "Выбрано: ${selected.size}"
+        val list = all.sortedWith(compareBy({ if (it.quick) 0 else 1 }, { it.hour * 60 + it.minute }))
         if (list.isEmpty()) {
             listBox.add(text("Здесь появятся ваши будильники", 15f, C.DIM).apply {
                 gravity = Gravity.CENTER
                 setPadding(0, dp(60), 0, 0)
             })
         }
-        for (a in list) listBox.add(card(a, now), top = dp(12))
+        val loose = list.filter { it.quick || it.group.isBlank() }
+        for (a in loose) listBox.add(card(a, now), top = dp(12))
+        val groups = list.filter { !it.quick && it.group.isNotBlank() }.groupBy { it.group }.toSortedMap()
+        for ((g, items) in groups) {
+            listBox.add(groupHeader(g, items), top = dp(18))
+            if (!Store.flag(this, "fold:$g")) for (a in items) listBox.add(card(a, now), top = dp(10))
+        }
+        if (list.isNotEmpty() && !selecting && !Store.flag(this, "hintSelect")) {
+            listBox.add(text("Подсказка: удерживайте будильник, чтобы выбрать несколько и изменить, выключить или переложить в папку разом.", 13f, C.DIM).apply {
+                setPadding(dp(4), dp(18), dp(4), 0)
+            })
+        }
+    }
+
+    private fun groupHeader(g: String, items: List<Alarm>): View {
+        val folded = Store.flag(this, "fold:$g")
+        val on = items.count { it.enabled }
+        val row = horizontal().apply {
+            setPadding(dp(8), dp(6), dp(0), dp(6))
+            rippleOnly()
+            setOnClickListener {
+                if (selecting) {
+                    val ids = items.map { it.id }
+                    if (selected.containsAll(ids)) selected.removeAll(ids.toSet()) else selected.addAll(ids)
+                } else Store.setFlag(this@MainActivity, "fold:$g", !folded)
+                refresh()
+            }
+            setOnLongClickListener {
+                selected.addAll(items.map { it.id }); Store.setFlag(this@MainActivity, "hintSelect"); refresh(); true
+            }
+        }
+        val left = vertical()
+        left.add(text("${if (folded) "▸" else "▾"}  $g", 18f, C.TEXT, true))
+        left.add(text("${items.size} шт. · включено $on", 13f, C.DIM))
+        row.add(left, 0, WRAP, 1f)
+        if (!selecting) {
+            row.add(Switch(this).apply {
+                isChecked = on > 0
+                tint()
+                setOnCheckedChangeListener { _, v -> setEnabled(items.map { it.id }, v) }
+            }, WRAP, WRAP)
+            row.add(text("⋮", 22f, C.DIM).apply {
+                setPadding(dp(16), dp(4), dp(12), dp(4))
+                setOnClickListener { groupMenu(it, g) }
+            }, WRAP, WRAP)
+        }
+        return row
+    }
+
+    private fun groupMenu(anchor: View, g: String) {
+        val pm = PopupMenu(this, anchor)
+        pm.menu.add(0, 1, 0, "Переименовать папку")
+        pm.menu.add(0, 2, 0, "Убрать папку (будильники останутся)")
+        pm.menu.add(0, 3, 0, "Удалить папку вместе с будильниками")
+        pm.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                1 -> askText("Новое имя папки", g, g) { name -> setGroup(Store.all(this).filter { it.group == g }.map { it.id }, name) }
+                2 -> setGroup(Store.all(this).filter { it.group == g }.map { it.id }, "")
+                3 -> {
+                    val ids = Store.all(this).filter { it.group == g }.map { it.id }
+                    confirmDelete(ids, "Удалить папку «$g» и все будильники в ней (${ids.size} шт.)?")
+                }
+            }
+            true
+        }
+        pm.show()
     }
 
     private fun card(a: Alarm, now: Long): View {
+        val isSel = a.id in selected
         val row = horizontal().apply {
             setPadding(dp(18), dp(14), dp(8), dp(14))
-            clickBg(C.CARD, dpf(20))
-            setOnClickListener { edit(a.id) }
-            setOnLongClickListener { menu(it, a); true }
+            if (isSel) {
+                background = rr(C.CARD2, dpf(20), dp(2), C.ACCENT)
+                foreground = null
+            } else clickBg(C.CARD, dpf(20))
+            setOnClickListener { if (selecting) select(a.id) else edit(a.id) }
+            setOnLongClickListener { select(a.id); Store.setFlag(this@MainActivity, "hintSelect"); true }
         }
         val left = vertical()
         left.add(text(if (a.quick) "Подремать" else Fmt.days(a.days), 13f, if (a.enabled) C.ACCENT_SOFT else C.DIM, true))
-        val t = if (a.quick) Fmt.hm(a.at) else Fmt.time(a.hour, a.minute)
-        left.add(text(t, 44f, C.TEXT).apply { typeface = LIGHT })
+        val t = when {
+            a.quick -> Fmt.hm(a.at)
+            a.isSeries -> {
+                val e = a.startMin + a.spanMin
+                Fmt.time(a.hour, a.minute) + "–" + Fmt.time(e / 60 % 24, e % 60)
+            }
+            else -> Fmt.time(a.hour, a.minute)
+        }
+        left.add(text(t, if (a.isSeries) 34f else 44f, C.TEXT).apply { typeface = LIGHT })
         val info = mutableListOf<String>()
+        if (a.isSeries) info += "${a.count} раз · каждые ${a.interval} мин"
         if (a.label.isNotBlank() && !a.quick) info += a.label
         if (a.mission > 0) info += Alarm.MISSIONS[a.mission]
-        if (a.enabled && a.days != 0 && a.skipUntil > now) {
+        if (a.enabled && a.skipUntil > now) {
             Scheduler.next(a, now)?.let { info += "пропуск, дальше ${Fmt.whenAt(it)}" }
         }
         if (info.isNotEmpty()) left.add(text(info.joinToString(" · "), 13f, C.DIM))
         row.add(left, 0, WRAP, 1f)
 
         val right = vertical().apply { gravity = Gravity.END or Gravity.CENTER_VERTICAL }
-        val sw = Switch(this).apply {
-            isChecked = a.enabled
-            tint()
-            setOnCheckedChangeListener { _, on -> toggle(a.id, on) }
+        if (selecting) {
+            right.add(text(if (isSel) "✓" else "○", 26f, if (isSel) C.ACCENT else C.DIM, true).apply {
+                setPadding(dp(16), dp(6), dp(16), dp(6))
+            }, WRAP, WRAP)
+        } else {
+            val sw = Switch(this).apply {
+                isChecked = a.enabled
+                tint()
+                setOnCheckedChangeListener { _, on -> toggle(a.id, on) }
+            }
+            right.add(sw, WRAP, WRAP, end = dp(8))
+            right.add(text("⋮", 22f, C.DIM).apply {
+                setPadding(dp(16), dp(6), dp(12), dp(2))
+                setOnClickListener { menu(it, a) }
+            }, WRAP, WRAP, top = dp(4))
         }
-        right.add(sw, WRAP, WRAP, end = dp(8))
-        right.add(text("⋮", 22f, C.DIM).apply {
-            setPadding(dp(16), dp(6), dp(12), dp(2))
-            setOnClickListener { menu(it, a) }
-        }, WRAP, WRAP, top = dp(4))
         row.add(right, WRAP, WRAP)
-        row.alpha = if (a.enabled) 1f else 0.55f
+        row.alpha = if (a.enabled || isSel) 1f else 0.55f
         return row
+    }
+
+    /* ---------- выделение нескольких ---------- */
+
+    private fun select(id: Int) {
+        if (!selected.remove(id)) selected.add(id)
+        refresh()
+    }
+
+    private fun clearSelection() {
+        selected.clear()
+        refresh()
+    }
+
+    private fun setEnabled(ids: Collection<Int>, on: Boolean) {
+        val list = Store.all(this)
+        val set = ids.toSet()
+        val keep = list.filter { !(it.id in set && it.quick && !on) }
+        for (a in keep) if (a.id in set) {
+            a.enabled = on
+            if (on) a.skipUntil = 0
+        }
+        Store.saveAll(this, keep)
+        Scheduler.reschedule(this)
+        h.post { refresh() }
+    }
+
+    private fun setGroup(ids: Collection<Int>, g: String) {
+        val set = ids.toSet()
+        val list = Store.all(this)
+        for (a in list) if (a.id in set && !a.quick) a.group = g
+        Store.saveAll(this, list)
+        selected.clear()
+        refresh()
+    }
+
+    private fun bulkEnable(on: Boolean) {
+        setEnabled(selected.toList(), on)
+        toast(if (on) "Включено: ${selected.size}" else "Выключено: ${selected.size}")
+        selected.clear()
+    }
+
+    private fun bulkEdit() {
+        val ids = selected.toIntArray()
+        selected.clear()
+        startActivity(Intent(this, EditActivity::class.java).putExtra("ids", ids))
+    }
+
+    private fun bulkFolder() {
+        val groups = Store.all(this).map { it.group }.filter { it.isNotBlank() }.distinct().sorted()
+        val items = (listOf("Без папки") + groups + "Новая папка…").toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Переложить ${selected.size} шт. в папку")
+            .setItems(items) { _, w ->
+                when {
+                    w == 0 -> setGroup(selected.toList(), "")
+                    w <= groups.size -> setGroup(selected.toList(), groups[w - 1])
+                    else -> askText("Новая папка", "Например: Будни, Выходные, Ночные") { setGroup(selected.toList(), it) }
+                }
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
+    }
+
+    private fun bulkDelete() {
+        confirmDelete(selected.toList(), "Удалить выбранные будильники (${selected.size} шт.)?")
+    }
+
+    private fun confirmDelete(ids: List<Int>, msg: String) {
+        AlertDialog.Builder(this)
+            .setMessage(msg)
+            .setPositiveButton("Удалить") { _, _ ->
+                val set = ids.toSet()
+                Store.saveAll(this, Store.all(this).filter { it.id !in set })
+                if (Store.snoozeId(this) in set) Store.clearSnooze(this)
+                if (Store.checkId(this) in set) Store.clearCheck(this)
+                selected.clear()
+                Scheduler.reschedule(this)
+                refresh()
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
     }
 
     private fun toggle(id: Int, on: Boolean) {
@@ -256,11 +501,12 @@ class MainActivity : Activity() {
 
     private fun menu(anchor: View, a: Alarm) {
         val now = System.currentTimeMillis()
-        val skipped = a.days != 0 && a.skipUntil > now
+        val skipped = a.skipUntil > now
         val pm = PopupMenu(this, anchor)
         pm.menu.add(0, 1, 0, "Проверить")
-        if (a.enabled) pm.menu.add(0, 2, 0, if (skipped) "Не пропускать" else "Пропустить следующий")
+        if (a.enabled) pm.menu.add(0, 2, 0, if (skipped) "Не пропускать" else if (a.isSeries) "Пропустить следующую серию" else "Пропустить следующий")
         if (!a.quick) pm.menu.add(0, 3, 0, "Копировать")
+        pm.menu.add(0, 5, 0, "Выбрать несколько")
         pm.menu.add(0, 4, 0, "Удалить")
         pm.setOnMenuItemClickListener { item ->
             when (item.itemId) {
@@ -281,6 +527,7 @@ class MainActivity : Activity() {
                     Scheduler.reschedule(this)
                     refresh()
                 }
+                5 -> select(a.id)
                 4 -> AlertDialog.Builder(this)
                     .setMessage("Удалить будильник ${if (a.quick) Fmt.hm(a.at) else Fmt.time(a.hour, a.minute)}?")
                     .setPositiveButton("Удалить") { _, _ ->

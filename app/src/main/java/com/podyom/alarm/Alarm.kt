@@ -26,6 +26,17 @@ class Alarm(var id: Int = -1) {
     var preNotify = true
     /** Через сколько минут спросить «Вы проснулись?». 0 — не спрашивать. */
     var wakeCheck = 5
+    /** Сколько раз подряд переспрашивать (-1 — без ограничений). */
+    var wakeMax = 2
+    /** Не проверять, если выключили между 0:00 и 5:00. */
+    var wakeNight = true
+    /** Каждый следующий звонок жёстче: громче сразу, сильнее вибрация, фонарик. */
+    var escalate = true
+    /** Серия: сколько будильников подряд и через сколько минут. 1 — обычный будильник. */
+    var count = 1
+    var interval = 5
+    /** Папка; пустая строка — без папки. */
+    var group = ""
     var skipUntil = 0L
     /** Быстрый будильник «подремать»: звонит один раз в [at] и удаляется. */
     var quick = false
@@ -38,9 +49,16 @@ class Alarm(var id: Int = -1) {
         put("volume", volume); put("vibrate", vibrate); put("rampSec", rampSec)
         put("snoozeMin", snoozeMin); put("snoozeMax", snoozeMax)
         put("mission", mission); put("missionLevel", missionLevel); put("missionCount", missionCount)
-        put("volumeKeys", volumeKeys); put("preNotify", preNotify); put("wakeCheck", wakeCheck); put("skipUntil", skipUntil)
+        put("volumeKeys", volumeKeys); put("preNotify", preNotify); put("wakeCheck", wakeCheck)
+        put("wakeMax", wakeMax); put("wakeNight", wakeNight); put("escalate", escalate)
+        put("count", count); put("interval", interval); put("group", group); put("skipUntil", skipUntil)
         put("quick", quick); put("at", at)
     }
+
+    val isSeries get() = count > 1
+    /** Длина серии в минутах (от первого до последнего). */
+    val spanMin get() = (count - 1) * interval
+    val startMin get() = hour * 60 + minute
 
     fun copy(newId: Int): Alarm = fromJson(toJson()).also { it.id = newId }
 
@@ -67,6 +85,12 @@ class Alarm(var id: Int = -1) {
             volumeKeys = o.optInt("volumeKeys", 0).coerceIn(0, 2)
             preNotify = o.optBoolean("preNotify", true)
             wakeCheck = o.optInt("wakeCheck", 0).coerceIn(0, 30)
+            wakeMax = o.optInt("wakeMax", 2).coerceIn(-1, 10)
+            wakeNight = o.optBoolean("wakeNight", true)
+            escalate = o.optBoolean("escalate", true)
+            count = o.optInt("count", 1).coerceIn(1, 60)
+            interval = o.optInt("interval", 5).coerceIn(1, 720)
+            group = o.optString("group", "")
             skipUntil = o.optLong("skipUntil", 0L)
             quick = o.optBoolean("quick", false)
             at = o.optLong("at", 0L)

@@ -110,6 +110,12 @@ object Store {
         saveSounds(c, l.take(40))
     }
 
+    /** Сколько проверок «Я проснулся» уже было подряд. */
+    fun wakeRound(c: Context) = p(c).getInt("wakeRound", 0)
+    fun setWakeRound(c: Context, n: Int) {
+        p(c).edit().putInt("wakeRound", n).commit()
+    }
+
     fun flag(c: Context, key: String) = p(c).getBoolean(key, false)
     fun setFlag(c: Context, key: String, v: Boolean = true) {
         p(c).edit().putBoolean(key, v).apply()

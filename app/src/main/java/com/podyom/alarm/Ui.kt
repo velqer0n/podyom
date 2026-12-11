@@ -144,3 +144,31 @@ object Fmt {
     fun dateLong(t: Long): String =
         SimpleDateFormat("EEEE, d MMMM", RU).format(Date(t)).replaceFirstChar { it.uppercase() }
 }
+
+/** Диалог с одной строкой ввода. */
+fun android.app.Activity.askText(title: String, hint: String, initial: String = "", onOk: (String) -> Unit) {
+    val ed = android.widget.EditText(this).apply {
+        this.hint = hint
+        setHintTextColor(C.DIM)
+        setTextColor(C.TEXT)
+        setText(initial)
+        setSingleLine()
+        setSelectAllOnFocus(true)
+    }
+    val box = android.widget.FrameLayout(this).apply {
+        setPadding(dp(22), dp(8), dp(22), 0)
+        addView(ed)
+    }
+    val dlg = android.app.AlertDialog.Builder(this)
+        .setTitle(title)
+        .setView(box)
+        .setPositiveButton("Готово") { _, _ ->
+            val t = ed.text.toString().trim()
+            if (t.isNotEmpty()) onOk(t)
+        }
+        .setNegativeButton("Отмена", null)
+        .create()
+    dlg.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+    dlg.show()
+    ed.requestFocus()
+}

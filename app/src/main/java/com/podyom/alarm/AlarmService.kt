@@ -23,6 +23,11 @@ import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.media.VolumeProvider
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
 import org.json.JSONObject
 import kotlin.math.abs
 import kotlin.math.max
@@ -42,6 +47,7 @@ class AlarmService : Service() {
         const val A_QUIET = "quiet"
         const val A_MISSION_ON = "mission_on"
         const val A_MISSION_OFF = "mission_off"
+        const val A_DISMISS_SERIES = "dismiss_series"
 
         const val QUIET_MS = 60_000L
         const val RETURN_MS = 20_000L
@@ -55,14 +61,29 @@ class AlarmService : Service() {
         var preview = false
             private set
 
+        /** Ступень усиления: 0 — обычный звонок, дальше жёстче. */
+        @Volatile
+        var level = 0
+            private set
+
+        /** Экран звонка сейчас на виду (иначе стараемся его показать ещё раз). */
+        @Volatile
+        var screenVisible = false
+
         var listener: (() -> Unit)? = null
 
-        fun start(c: Context, id: Int, preview: Boolean) {
+        fun start(c: Context, id: Int, preview: Boolean, recheck: Boolean = false) {
             c.startForegroundService(
                 Intent(c, AlarmService::class.java).setAction(A_START)
-                    .putExtra("id", id).putExtra("preview", preview)
+                    .putExtra("id", id).putExtra("preview", preview).putExtra("recheck", recheck)
             )
         }
+
+        fun ringIntent(c: Context): Intent = Intent(c, RingActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION)
+
+        /** Сложность миссии с учётом усиления. */
+        fun missionLevel(a: Alarm) = if (a.escalate && level >= 2) min(5, a.missionLevel + 1) else a.missionLevel
 
         /** Проверка ещё не сохранённого будильника. */
         fun startPreview(c: Context, a: Alarm) {
@@ -82,6 +103,7 @@ class AlarmService : Service() {
 
         fun snoozeLeft(c: Context, a: Alarm): Int {
             if (a.snoozeMax == 0) return 0
+            if (a.escalate && level >= 3 && !preview) return 0
             if (a.snoozeMax < 0) return 99
             val used = if (Store.snoozeId(c) == a.id) Store.snoozeCount(c) else 0
             return max(0, a.snoozeMax - used)
@@ -99,6 +121,12 @@ class AlarmService : Service() {
     private var lastVol = -1f
     private var savedVol = -1
     private var focus: AudioFocusRequest? = null
+    private var recheck = false
+    private var session: MediaSession? = null
+    private var torchId: String? = null
+    private var torchOn = false
+    private var lastTorch = 0L
+    private var lastKey = 0L
 
     private val attrs: AudioAttributes = AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_ALARM)
@@ -128,6 +156,7 @@ class AlarmService : Service() {
                 val a = i.getStringExtra("json")?.let { runCatching { Alarm.fromJson(JSONObject(it)) }.getOrNull() }
                     ?: Store.get(this, i.getIntExtra("id", -1))
                 if (a != null) {
+                    recheck = i.getBooleanExtra("recheck", false)
                     begin(a, i.getBooleanExtra("preview", false))
                 } else {
                     goForeground(current)
@@ -136,6 +165,10 @@ class AlarmService : Service() {
             }
             A_SNOOZE -> snooze()
             A_DISMISS -> dismiss()
+            A_DISMISS_SERIES -> {
+                current?.let { if (!preview) Scheduler.skipRestOfRun(this, it.id) }
+                dismiss()
+            }
             A_QUIET -> { quietUntil = System.currentTimeMillis() + QUIET_MS; step() }
             A_MISSION_ON -> { mission = true; step() }
             A_MISSION_OFF -> { mission = false; step() }
@@ -152,6 +185,11 @@ class AlarmService : Service() {
         quietUntil = 0
         mission = false
         lastVol = -1f
+        level = if (pv || !a.escalate) 0 else {
+            val snoozes = if (Store.snoozeId(this) == a.id) Store.snoozeCount(this) else 0
+            val checks = if (recheck) Store.wakeRound(this) else 0
+            snoozes + checks
+        }
         goForeground(a)
         getSystemService(NotificationManager::class.java).cancel(App.N_PRE)
         Wake.acquire(this)
@@ -164,16 +202,80 @@ class AlarmService : Service() {
         }
         requestFocus()
         startSound(a)
+        startSession(a)
+        if (a.escalate && level >= 2) torchId = findTorch()
         h.removeCallbacks(loop)
         h.post(loop)
+        showScreen()
+        // Если экран не появился (например, телефоном пользуются) — пробуем ещё раз.
+        h.postDelayed({ if (current != null && !screenVisible) showScreen() }, 4_000)
+        h.postDelayed({ if (current != null && !screenVisible) showScreen() }, 15_000)
+        listener?.invoke()
+    }
+
+    private fun showScreen() {
         try {
-            startActivity(
-                Intent(this, RingActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION)
-            )
+            startActivity(ringIntent(this))
         } catch (_: Exception) {
         }
-        listener?.invoke()
+    }
+
+    /**
+     * Кнопки громкости работают, даже если экрана будильника не видно:
+     * система отдаёт их «удалённому» медиа-сеансу.
+     */
+    private fun startSession(a: Alarm) {
+        releaseSession()
+        if (a.volumeKeys == 2) return
+        try {
+            val s = MediaSession(this, "podyom-ring")
+            s.setPlaybackToRemote(object : VolumeProvider(VOLUME_CONTROL_RELATIVE, 10, 5) {
+                override fun onAdjustVolume(direction: Int) {
+                    if (direction != 0) h.post { onVolumeKey() }
+                }
+            })
+            s.setPlaybackState(
+                PlaybackState.Builder().setState(PlaybackState.STATE_PLAYING, 0, 1f).build()
+            )
+            s.isActive = true
+            session = s
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun releaseSession() {
+        session?.let { runCatching { it.isActive = false; it.release() } }
+        session = null
+    }
+
+    private fun onVolumeKey() {
+        val a = current ?: return
+        val now = System.currentTimeMillis()
+        if (now - lastKey < 400) return
+        lastKey = now
+        val canSnooze = preview || snoozeLeft(this, a) > 0
+        if (a.volumeKeys == 1 && canSnooze && !mission) snooze()
+        else { quietUntil = now + QUIET_MS; step() }
+    }
+
+    private fun findTorch(): String? = try {
+        val cm = getSystemService(CameraManager::class.java)
+        cm.cameraIdList.firstOrNull {
+            cm.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+        }
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun setTorch(on: Boolean) {
+        val id = torchId ?: return
+        if (on == torchOn) return
+        torchOn = on
+        try {
+            getSystemService(CameraManager::class.java).setTorchMode(id, on)
+        } catch (_: Exception) {
+            torchId = null
+        }
     }
 
     private fun goForeground(a: Alarm?) {
@@ -209,7 +311,13 @@ class AlarmService : Service() {
             .setFullScreenIntent(open, true)
         if (a != null) {
             if (preview || snoozeLeft(this, a) > 0) b.addAction(action("Отложить", A_SNOOZE, 11))
-            if (preview || a.mission == 0) b.addAction(action("Выключить", A_DISMISS, 12))
+            if (preview || a.mission == 0) {
+                b.addAction(action("Выключить", A_DISMISS, 12))
+                if (a.isSeries) b.addAction(action("Всю серию", A_DISMISS_SERIES, 13))
+            } else {
+                b.addAction(Notification.Action.Builder(null as Icon?, "Выключить (миссия)", open).build())
+            }
+            b.setContentText("${time} · нажмите, чтобы открыть экран будильника")
         }
         return b.build()
     }
@@ -275,7 +383,7 @@ class AlarmService : Service() {
     private fun step() {
         val a = current ?: return
         val now = System.currentTimeMillis()
-        val ramp = if (a.rampSec <= 0) 1f else min(1f, (now - startedAt) / (a.rampSec * 1000f))
+        val ramp = if (a.rampSec <= 0 || level >= 1) 1f else min(1f, (now - startedAt) / (a.rampSec * 1000f))
         val curve = 0.04f + 0.96f * ramp * ramp
         var mod = 1f
         if (mission) mod = 0.2f
@@ -284,7 +392,8 @@ class AlarmService : Service() {
         } else if (now < quietUntil + RETURN_MS) {
             mod = min(mod, 0.1f + 0.9f * (now - quietUntil) / RETURN_MS)
         }
-        val v = (a.volume / 100f) * curve * mod
+        val baseVol = if (level >= 1) 1f else a.volume / 100f
+        val v = baseVol * curve * mod
         if (abs(v - lastVol) > 0.003f) {
             runCatching { player?.setVolume(v, v) }
             lastVol = v
@@ -300,6 +409,11 @@ class AlarmService : Service() {
             if (wantVib) startVibration() else vibrator.cancel()
             vibrating = wantVib
         }
+        if (torchId != null) {
+            val blink = !mission && now >= quietUntil
+            if (!blink) setTorch(false)
+            else if (now - lastTorch >= 400) { setTorch(!torchOn); lastTorch = now }
+        }
         if (!preview && !mission && now - startedAt > AUTO_STOP_MS) {
             if (snoozeLeft(this, a) > 0) snooze() else dismiss()
         }
@@ -307,7 +421,8 @@ class AlarmService : Service() {
 
     @Suppress("DEPRECATION")
     private fun startVibration() {
-        val effect = VibrationEffect.createWaveform(longArrayOf(0, 700, 700), 0)
+        val pattern = if (level >= 1) longArrayOf(0, 1000, 300) else longArrayOf(0, 700, 700)
+        val effect = VibrationEffect.createWaveform(pattern, 0)
         try {
             if (Build.VERSION.SDK_INT >= 33) {
                 vibrator.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ALARM))
@@ -335,9 +450,16 @@ class AlarmService : Service() {
             if (Store.snoozeId(this) == a.id) Store.clearSnooze(this)
             if (a.quick) Store.delete(this, a.id)
             Scheduler.reschedule(this)
-            if (!a.quick && a.wakeCheck > 0) {
+            val done = if (recheck) Store.wakeRound(this) else 0
+            val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+            val night = a.wakeNight && hour < 5
+            val allowed = a.wakeMax < 0 || done < a.wakeMax
+            if (!a.quick && a.wakeCheck > 0 && !night && allowed) {
+                Store.setWakeRound(this, done + 1)
                 WakeCheck.schedule(this, a.id, a.wakeCheck)
                 toast("Через ${a.wakeCheck} мин спрошу, проснулись ли вы")
+            } else {
+                Store.setWakeRound(this, 0)
             }
         }
         shutdown()
@@ -356,8 +478,13 @@ class AlarmService : Service() {
     }
 
     private fun shutdown() {
-        h.removeCallbacks(loop)
+        h.removeCallbacksAndMessages(null)
         stopOutput()
+        setTorch(false)
+        torchId = null
+        releaseSession()
+        level = 0
+        recheck = false
         if (savedVol >= 0) {
             runCatching { audio.setStreamVolume(AudioManager.STREAM_ALARM, savedVol, 0) }
             savedVol = -1

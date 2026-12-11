@@ -24,6 +24,7 @@ class RingActivity : Activity() {
     private var lastTouch = 0L
     private var idleBar: View? = null
     private var lastToast = 0L
+    private var wholeSeries = false
 
     private val onState: () -> Unit = {
         h.post { if (AlarmService.current == null) finishAndRemoveTask() }
@@ -65,6 +66,7 @@ class RingActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        AlarmService.screenVisible = true
         AlarmService.listener = onState
         if (AlarmService.current == null) {
             finishAndRemoveTask()
@@ -76,6 +78,7 @@ class RingActivity : Activity() {
 
     override fun onPause() {
         super.onPause()
+        AlarmService.screenVisible = false
         h.removeCallbacks(ticker)
     }
 
@@ -141,8 +144,23 @@ class RingActivity : Activity() {
         }
         val main = if (a.mission == 0) "Выключить" else "Начать миссию"
         col.add(button(main) {
+            wholeSeries = false
             if (a.mission == 0) AlarmService.send(this, AlarmService.A_DISMISS) else startMission()
         }, top = dp(12))
+        if (a.isSeries) {
+            col.add(text("Выключить всю серию на сегодня", 15f, C.ACCENT, true).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(12), dp(14), dp(12), dp(4))
+                setOnClickListener {
+                    wholeSeries = true
+                    if (a.mission == 0) AlarmService.send(this@RingActivity, AlarmService.A_DISMISS_SERIES)
+                    else startMission()
+                }
+            })
+        }
+        if (AlarmService.level >= 1 && !AlarmService.preview) {
+            col.add(text("Повторный звонок — громче", 13f, C.BAD).apply { gravity = Gravity.CENTER }, top = dp(10))
+        }
         val hint = when (a.volumeKeys) {
             0 -> "Кнопки громкости — тише на 1 минуту"
             1 -> "Кнопки громкости — отложить"
@@ -185,7 +203,7 @@ class RingActivity : Activity() {
         track.addView(bar, FrameLayout.LayoutParams(MATCH, MATCH))
         idleBar = bar
         col.add(track, MATCH, dp(4), top = dp(8))
-        val m = Mission.create(this, a.mission, a.missionLevel,
+        val m = Mission.create(this, a.mission, AlarmService.missionLevel(a),
             onActivity = { lastTouch = System.currentTimeMillis() },
             onDone = { h.post { roundDone() } })
         mission = m
@@ -199,7 +217,7 @@ class RingActivity : Activity() {
         if (round >= totalRounds(a)) {
             inMission = false
             mission?.stop()
-            AlarmService.send(this, AlarmService.A_DISMISS)
+            AlarmService.send(this, if (wholeSeries) AlarmService.A_DISMISS_SERIES else AlarmService.A_DISMISS)
         } else {
             nextRound()
         }
